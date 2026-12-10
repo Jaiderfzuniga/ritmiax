@@ -20,9 +20,10 @@ let pl: AudioPlaylist | null = null;
 let lockScreenOn = false;
 /** Mientras reorganizamos la cola, ignoramos los eventos intermedios de cambio de pista. */
 let quietUntil = 0;
-function quiet() {
-  quietUntil = Date.now() + 400;
+function quiet(ms = 400) {
+  quietUntil = Math.max(quietUntil, Date.now() + ms);
 }
+
 
 /**
  * Cuando una canción falla (formato no soportado, archivo dañado…), el reproductor nativo
@@ -285,6 +286,7 @@ export function playTracks(tracks: Track[], startIndex = 0, opts: { shuffle?: bo
   }
 
   consecutiveFailures = 0;
+  cancelShuffleChange(shuffle);
   usePlayer.getState().set({ baseQueue: base, queue: order, index, shuffle, position: 0 });
   if (healIfBroken(index, true)) return;
 
@@ -361,18 +363,55 @@ export function cycleRepeat() {
   if (pl) pl.loop = LOOP[repeat];
 }
 
+/* ───────── Aleatorio ─────────
+ * Reordenar la cola nativa significa quitar y volver a añadir cada canción, una por una.
+ * Con colas largas eso tarda, y varios toques seguidos acumulaban miles de operaciones y
+ * congelaban la app. Ahora el botón cambia al instante y la cola se reordena una sola vez,
+ * cuando dejas de tocarlo (y nunca antes de que termine el reordenamiento anterior).
+ */
+let shuffleTimer: ReturnType<typeof setTimeout> | null = null;
+/** Orden que tiene ahora la cola nativa (null = el guardado en el store). */
+let appliedShuffle: boolean | null = null;
+let shuffleBusyUntil = 0;
+
+function cancelShuffleChange(applied: boolean) {
+  if (shuffleTimer) clearTimeout(shuffleTimer);
+  shuffleTimer = null;
+  appliedShuffle = applied;
+}
+
 /** Activa/desactiva el modo aleatorio sin cortar la canción actual. */
 export function toggleShuffle() {
   const s = usePlayer.getState();
-  const shuffle = !s.shuffle;
-  if (!pl || s.index < 0) {
-    s.set({ shuffle });
-    return;
-  }
+  if (appliedShuffle === null) appliedShuffle = s.shuffle;
+  s.set({ shuffle: !s.shuffle });
+  scheduleShuffle(350);
+}
+
+function scheduleShuffle(delay: number) {
+  if (shuffleTimer) clearTimeout(shuffleTimer);
+  const wait = Math.max(delay, shuffleBusyUntil - Date.now());
+  shuffleTimer = setTimeout(applyShuffle, wait);
+}
+
+function applyShuffle() {
+  shuffleTimer = null;
+  const s = usePlayer.getState();
+  const shuffle = s.shuffle;
+  if (shuffle === appliedShuffle) return; // se tocó un número par de veces: nada que cambiar
+  appliedShuffle = shuffle;
+  if (!pl || s.index < 0 || !s.queue.length) return;
+
+  const n = s.queue.length;
+  // Tiempo aproximado que tarda el reproductor nativo en procesar la cola completa
+  const busy = Math.min(4000, 300 + n * 6);
+  shuffleBusyUntil = Date.now() + busy;
+  // Los cambios de pista intermedios (mientras se quitan y añaden canciones) no son reales
+  quiet(Math.min(1500, 400 + n * 2));
+
   const currentId = s.queue[s.index];
-  quiet();
   // Dejar sólo la canción actual en la playlist nativa
-  for (let i = s.queue.length - 1; i > s.index; i--) pl.remove(i);
+  for (let i = n - 1; i > s.index; i--) pl.remove(i);
   for (let i = s.index - 1; i >= 0; i--) pl.remove(i);
 
   let order: string[];
@@ -387,7 +426,7 @@ export function toggleShuffle() {
     order.slice(0, index).forEach((id, i) => pl!.insert(source(getTrack(id)!), i));
     for (const id of order.slice(index + 1)) pl.add(source(getTrack(id)!));
   }
-  s.set({ shuffle, queue: order, index });
+  s.set({ queue: order, index });
 }
 
 export function playNext(trackId: string) {
