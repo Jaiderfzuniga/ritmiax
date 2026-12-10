@@ -1,0 +1,128 @@
+# 🎧 Sonora
+
+**Sonora** es un reproductor de música para Android que reproduce las canciones guardadas en tu teléfono. No necesita cuenta ni suscripción, y tu música nunca sale del dispositivo.
+
+Está hecho con [Expo](https://expo.dev) y React Native.
+
+---
+
+## ✨ Qué trae
+
+**Tu biblioteca**
+- Escanea la música del teléfono y la organiza por canciones, listas, carpetas, álbumes, artistas y géneros.
+- Búsqueda, cola de reproducción, listas propias y favoritos.
+- Puedes corregir el título, el artista y la portada de cada canción, o borrar canciones.
+- Copia de seguridad de tus listas, favoritos y ajustes.
+
+**Para ti**
+- Mixes según la hora del día, que aprenden lo que escuchas en la mañana, la tarde, la noche y la madrugada.
+- Resumen del mes con tus canciones más escuchadas.
+- Recomendaciones y mixes por artista, en tarjetas con forma de disco.
+- Radio: a partir de una canción, arma una cola con música parecida de tu biblioteca.
+
+**Reproductor**
+- Tres estilos: vinilo con brazo, casete y portada.
+- Gestos sobre el disco: dos toques para marcar favorita y deslizar para cambiar de canción.
+- Letras sincronizadas y modo karaoke (las letras vienen de [LRCLIB](https://lrclib.net)).
+- Ecualizador de 5 bandas con presets y refuerzo de graves. Solo afecta a la música de Sonora.
+- Fundido entre canciones y temporizador para dormir.
+- Controles en la notificación y en la pantalla de bloqueo.
+
+**Personalización**
+- Modo claro, oscuro o automático (claro de día, oscuro de noche).
+- Colores de acento, fondos de pantalla y fondos animados (Aurora y Estrellas).
+- Intro animada que te saluda por tu nombre.
+- Widgets para la pantalla de inicio en tres tamaños.
+- Compartir la canción que suena como una tarjeta con imagen.
+
+---
+
+## 📲 Instalar la app (para usar)
+
+Sonora todavía no está en Google Play: se instala con un archivo APK.
+
+1. En el teléfono, abre el enlace del último APK con Chrome:
+   **[Descargar Sonora (APK)](https://expo.dev/artifacts/eas/kdyD0sYcEXQ4ZpNGDH-tE96qsXASSNEc0IMVcjULWyg.apk)**
+   *(versión 1.0.0, build 9, unos 100 MB)*
+2. Cuando termine la descarga, toca el archivo.
+3. Si Android avisa que no se pueden instalar apps de orígenes desconocidos, toca **Configuración** y activa **Permitir de esta fuente** para Chrome. Luego vuelve atrás.
+4. Toca **Instalar**. Si ya tenías Sonora, toca **Actualizar**: no pierdes tu música ni tus ajustes.
+5. Abre Sonora, dale permiso para acceder a tu música y la app la escanea sola.
+
+**Actualizaciones:** los cambios pequeños llegan solos. Al cerrar y volver a abrir la app un par de veces, se descargan. Solo hace falta instalar un APK nuevo cuando se agregan funciones nativas, como pasó con el ecualizador.
+
+> Requisitos: un teléfono Android. En iPhone no está disponible.
+
+---
+
+## 🛠️ Correr el proyecto (para desarrollar)
+
+### Requisitos
+
+- [Node.js](https://nodejs.org) 22 o superior
+- [Git](https://git-scm.com)
+- Una cuenta de [Expo](https://expo.dev), para compilar APKs y publicar actualizaciones
+
+### Pasos
+
+```bash
+# 1. Clonar el repositorio
+git clone https://github.com/Jaiderfzuniga/sonora.git
+cd sonora
+
+# 2. Instalar dependencias
+npm install
+
+# 3. Abrir la versión web para probar la interfaz
+npx expo start --web
+```
+
+La versión web sirve para ver y probar la interfaz. Lo que depende del teléfono no funciona ahí: escanear la música, el ecualizador, los widgets, los controles en la pantalla de bloqueo y compartir como imagen.
+
+### Revisar el código
+
+```bash
+npx tsc --noEmit   # revisa los tipos
+npx expo lint      # revisa el estilo y errores comunes
+```
+
+### Compilar un APK nuevo
+
+Se compila en la nube con [EAS Build](https://docs.expo.dev/build/introduction/):
+
+```bash
+npx eas login
+npx eas build -p android --profile preview
+```
+
+Antes de compilar, sube `versionCode` en `app.json`. Al terminar, EAS entrega el enlace de descarga del APK.
+
+### Publicar una actualización sin APK nuevo
+
+Los cambios que solo tocan JavaScript (pantallas, diseño, lógica) se envían directo a los teléfonos con [EAS Update](https://docs.expo.dev/eas-update/introduction/):
+
+```bash
+npx eas update --branch preview --platform android --message "Qué cambió"
+```
+
+Si el cambio agrega o modifica código nativo (un paquete nuevo con partes nativas o algo en `modules/`), hay que compilar un APK nuevo.
+
+---
+
+## 📁 Cómo está organizado
+
+```
+src/
+  app/          Pantallas (Expo Router): inicio, reproductor, cola, ecualizador,
+                karaoke, ajustes, temas, bienvenida, compartir…
+  components/   Piezas de la interfaz: mini reproductor, tarjetas, fondos, intro…
+  lib/          Lógica: reproductor, biblioteca, mixes, letras, ecualizador,
+                temporizador, copia de seguridad, estado guardado (zustand)
+  widgets/      Widgets de la pantalla de inicio (Android)
+modules/
+  sonora-eq/    Módulo nativo propio (Kotlin) del ecualizador
+assets/         Íconos, logo e imágenes de los widgets
+scripts/        Scripts en Python para generar íconos y vistas previas de widgets
+```
+
+**Tecnologías principales:** Expo SDK 58, React Native 0.88, Expo Router, expo-audio (ExoPlayer/Media3), zustand y react-native-android-widget.
