@@ -97,6 +97,15 @@ export function retryEq(force = false) {
   attachEq(attached);
 }
 
+/**
+ * Le pasa el ecualizador a otro reproductor (el segundo plato del DJ) compartiendo la
+ * sesión de audio. En APKs viejos no existe y ese plato suena sin ecualizar.
+ */
+export function shareEq(player: object) {
+  if (!SonoraEq?.share || !useEqInfo.getState().info?.available) return;
+  SonoraEq.share(player).catch(() => {});
+}
+
 /** Para cada banda real del teléfono, toma el valor de la banda de pantalla más cercana. */
 function deviceLevels(info: EqInfo, levels: number[]): number[] {
   return (info.bands ?? []).map((hz) => {

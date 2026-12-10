@@ -2,7 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useState } from 'react';
 import { Animated, Easing, Pressable, Text, View } from 'react-native';
-import { DJ_VOICE, nextVibe, setDjVoice, startDj, stopDj, useDj, VIBES } from '../lib/dj';
+import { DJ_VOICE, nextVibe, setDjStyle, setDjVoice, startDj, stopDj, STYLES, useDj, VIBES } from '../lib/dj';
+import { useMix } from '../lib/player';
 import { themed } from './ui';
 
 const CANDY = ['#ff4fa3', '#a63cf0', '#3b1c7a'] as const;
@@ -40,7 +41,9 @@ export function DjCard() {
   const active = useDj((s) => s.active);
   const vibe = useDj((s) => s.vibe);
   const voice = useDj((s) => s.voice);
+  const style = useDj((s) => s.style);
   const current = VIBES.find((v) => v.id === vibe)!;
+  const mixStyle = STYLES.find((v) => v.id === style)!;
 
   return (
     <View style={styles.card}>
@@ -53,8 +56,8 @@ export function DjCard() {
           <Text style={styles.title}>DJ Melo Caramelo</Text>
           <Text style={styles.sub} numberOfLines={2}>
             {active
-              ? `Vibra ${current.emoji} ${current.name} · ${current.hint}`
-              : 'Tu DJ personal: mezcla tus canciones y te habla entre una y otra.'}
+              ? `Vibra ${current.emoji} ${current.name} · Mezcla ${mixStyle.emoji} ${mixStyle.name}`
+              : 'Tu DJ personal: mezcla tus canciones como en una fiesta y te habla entre una y otra.'}
           </Text>
         </View>
         <Pressable
@@ -81,6 +84,24 @@ export function DjCard() {
             </Pressable>
           );
         })}
+      </View>
+      <Text style={styles.rowLabel}>MEZCLA</Text>
+      <View style={styles.chipsTight}>
+        {STYLES.map((v) => {
+          const on = v.id === style;
+          return (
+            <Pressable
+              key={v.id}
+              onPress={() => setDjStyle(v.id)}
+              style={[styles.chip, on && styles.chipOn]}
+              accessibilityLabel={`Mezcla ${v.name}: ${v.hint}`}
+            >
+              <Text style={[styles.chipTxt, on && styles.chipTxtOn]}>
+                {v.emoji} {v.name}
+              </Text>
+            </Pressable>
+          );
+        })}
         {DJ_VOICE ? (
           <Pressable
             onPress={() => setDjVoice(!voice)}
@@ -91,6 +112,7 @@ export function DjCard() {
           </Pressable>
         ) : null}
       </View>
+      <Text style={styles.hint}>{mixStyle.hint}</Text>
     </View>
   );
 }
@@ -102,6 +124,7 @@ export function DjBubble({ top }: { top: number }) {
   const lineId = useDj((s) => s.lineId);
   const vibe = useDj((s) => s.vibe);
   const speaking = useDj((s) => s.speaking);
+  const mixing = useMix((s) => s.mixing);
   const [show] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
@@ -122,7 +145,7 @@ export function DjBubble({ top }: { top: number }) {
     <View pointerEvents="box-none" style={[styles.bubbleWrap, { top }]}>
       <Pressable onPress={nextVibe} style={styles.badge} accessibilityLabel="Cambiar la vibra del DJ">
         <Text style={styles.badgeTxt}>
-          {speaking ? '🔊' : '🎧'} DJ Melo Caramelo · {current.emoji} {current.name}
+          {speaking ? '🔊' : mixing ? '🎚️' : '🎧'} DJ Melo Caramelo · {mixing ? 'mezclando…' : `${current.emoji} ${current.name}`}
         </Text>
         <Ionicons name="swap-horizontal" size={14} color="#fff" />
       </Pressable>
@@ -174,6 +197,9 @@ const styles = themed(() => ({
     boxShadow: '0px 4px 12px rgba(0,0,0,0.3)',
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
+  chipsTight: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
+  rowLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 10, fontWeight: '800', letterSpacing: 1.5, marginTop: 12 },
+  hint: { color: 'rgba(255,255,255,0.75)', fontSize: 12, marginTop: 8 },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 7,

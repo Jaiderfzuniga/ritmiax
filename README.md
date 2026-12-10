@@ -13,12 +13,14 @@ Está hecho con [Expo](https://expo.dev) y React Native.
 - Búsqueda, cola de reproducción, listas propias y favoritos.
 - Puedes corregir el título, el artista y la portada de cada canción, o borrar canciones.
 - Copia de seguridad de tus listas, favoritos y ajustes.
+- Detector de canciones duplicadas para limpiar la biblioteca.
 
 **Para ti**
 - Mixes según la hora del día, que aprenden lo que escuchas en la mañana, la tarde, la noche y la madrugada.
 - Resumen del mes con tus canciones más escuchadas.
 - Recomendaciones y mixes por artista, en tarjetas con forma de disco.
 - Radio: a partir de una canción, arma una cola con música parecida de tu biblioteca.
+- **DJ Melo Caramelo**: arma una sesión sin fin con tu música y la mezcla como un DJ. La siguiente canción entra mientras la actual se va, y corta cada canción donde quiere (mezcla rápida, normal o completa). Entre canciones te habla en voz alta y baja la música mientras lo hace.
 
 **Reproductor**
 - Tres estilos: vinilo con brazo, casete y portada.
@@ -26,6 +28,7 @@ Está hecho con [Expo](https://expo.dev) y React Native.
 - Letras sincronizadas y modo karaoke (las letras vienen de [LRCLIB](https://lrclib.net)).
 - Ecualizador de 5 bandas con presets y refuerzo de graves. Solo afecta a la música de Ritmiax.
 - Fundido entre canciones y temporizador para dormir.
+- Velocidad de reproducción de 0,5x a 2x.
 - Controles en la notificación y en la pantalla de bloqueo.
 
 **Personalización**

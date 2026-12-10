@@ -1,15 +1,19 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { SonoraEq } from '../../modules/sonora-eq';
 import { buildSlotMix } from './discover';
 import { shuffleArray } from './format';
-import { addToQueue, playTracks, refreshVolume, setDuck, setForcedFade, setPlayerHooks } from './player';
+import { addToQueue, type MixCue, playTracks, refreshVolume, setDuck, setMixPlan, setPlayerHooks, useMix } from './player';
 import { daySlot, getTrack, useLibrary, usePlayer, useUser } from './store';
 import { UNKNOWN, type Track } from './types';
 
 /**
  * DJ Melo Caramelo: arma una sesión continua con tus canciones (favoritas, las que más
- * escuchas, joyas olvidadas…), las une con fundidos y te habla entre canción y canción.
+ * escuchas, joyas olvidadas…), las mezcla como un DJ (la siguiente entra mientras la actual
+ * se va, y corta cada canción donde quiera) y te habla entre canción y canción.
  */
 
 export type DjVibe = 'melo' | 'clasicos' | 'redescubre' | 'sorpresa';
@@ -20,6 +24,15 @@ export const VIBES: { id: DjVibe; name: string; emoji: string; hint: string }[] 
   { id: 'clasicos', name: 'Tus clásicos', emoji: '🔥', hint: 'Favoritas y las que más suenan' },
   { id: 'redescubre', name: 'Redescubre', emoji: '💫', hint: 'Lo que hace rato no escuchas' },
   { id: 'sorpresa', name: 'Sorpréndeme', emoji: '🎁', hint: 'Lo que casi nunca pones' },
+];
+
+/** Cómo mezcla: cuánto deja sonar cada canción. */
+export type MixStyle = 'rapida' | 'normal' | 'completa';
+
+export const STYLES: { id: MixStyle; name: string; emoji: string; hint: string }[] = [
+  { id: 'rapida', name: 'Rápida', emoji: '⚡', hint: 'Cortes de un minuto, como en fiesta' },
+  { id: 'normal', name: 'Normal', emoji: '🎚️', hint: 'Corta cada canción a la mitad o un poco después' },
+  { id: 'completa', name: 'Completa', emoji: '💿', hint: 'Canciones casi enteras, unidas con mezclas largas' },
 ];
 
 const WEIGHTS: Record<DjVibe, Partial<Record<Reason, number>>> = {
@@ -39,20 +52,81 @@ type DjState = {
   reasons: Record<string, Reason>;
   voice: boolean;
   speaking: boolean;
+  style: MixStyle;
 };
 
-export const useDj = create<DjState>(() => ({
-  active: false,
-  vibe: 'melo',
-  line: null,
-  lineId: 0,
-  reasons: {},
-  voice: true,
-  speaking: false,
-}));
+/** Se guarda: si Android cierra la app con el DJ sonando, al volver sigue en cabina. */
+export const useDj = create<DjState>()(
+  persist(
+    (): DjState => ({
+      active: false,
+      vibe: 'melo',
+      line: null,
+      lineId: 0,
+      reasons: {},
+      voice: true,
+      speaking: false,
+      style: 'normal',
+    }),
+    {
+      name: 'dj-v1',
+      storage: createJSONStorage(() => AsyncStorage),
+      partialize: (s) => ({
+        active: s.active,
+        vibe: s.vibe,
+        voice: s.voice,
+        style: s.style,
+        reasons: Object.fromEntries(Object.entries(s.reasons).slice(-80)),
+      }),
+      onRehydrateStorage: () => (state) => {
+        if (state?.active) setMixPlan(planFor);
+      },
+    },
+  ),
+);
 
-const FADE_SECS = 6;
 const SET_SIZE = 20;
+
+/* ───────── Dónde corta cada canción ───────── */
+
+let testCut = 0;
+// Sólo en desarrollo web: cortes de pocos segundos para probar las mezclas sin esperar
+if (__DEV__ && Platform.OS === 'web') {
+  (globalThis as { __ritmiaxDjTest?: (secs: number) => void }).__ritmiaxDjTest = (secs) => (testCut = secs);
+}
+
+/**
+ * Elige dónde entra la canción y dónde empieza a mezclarse con la siguiente. Sin analizar el
+ * audio no se sabe dónde está el coro, así que se corta en puntos razonables con algo de azar.
+ */
+function planFor(id: string, runtime: number): MixCue {
+  if (testCut) return { cueIn: 2, cueOut: testCut, fade: 3 };
+  const d = getTrack(id)?.duration || runtime || 0;
+  const r = (a: number, b: number) => a + Math.random() * (b - a);
+  // Audios cortos o sin duración conocida: completos
+  if (d < 50) return { cueIn: 0, cueOut: Math.max(0, d - 4), fade: Math.max(1, Math.min(3, d / 4)) };
+  let cueIn = 0;
+  let cueOut: number;
+  let fade: number;
+  switch (useDj.getState().style) {
+    case 'rapida':
+      fade = Math.random() < 0.35 ? 1.5 : 5; // a veces un corte seco
+      cueIn = d > 120 ? r(12, Math.min(45, d * 0.25)) : 0;
+      cueOut = cueIn + r(50, 80);
+      break;
+    case 'completa':
+      fade = 10;
+      cueOut = d - fade - r(1, 6);
+      break;
+    default:
+      fade = Math.random() < 0.2 ? 2 : 8;
+      cueIn = d > 150 ? r(0, Math.min(15, d * 0.07)) : 0;
+      cueOut = d * r(0.55, 0.8);
+  }
+  const last = d - fade - 1;
+  cueOut = Math.max(Math.min(cueOut, last), Math.min(cueIn + 30, last));
+  return { cueIn: Math.round(cueIn), cueOut: Math.round(cueOut), fade };
+}
 
 /* ───────── Elegir canciones ───────── */
 
@@ -142,7 +216,15 @@ function lineFor(t: Track, reason: Reason | undefined): string {
     random: [`Sorpresa 🎁 ${s}`, `Ahí te va: ${s} 🎲`, `Seguimos con ${s} 🎶`],
   };
   const extra = Math.random() < 0.35 ? ` ${pick(['¡Melo caramelo! 🍬', 'Esto está melo 🍬', 'Sube el volumen 🔊', '¡Qué nivel! 🙌'])}` : '';
-  return pick(by[reason ?? 'random']) + extra;
+  const mix = useMix.getState();
+  const lead = !mix.mixing
+    ? ''
+    : mix.quick
+      ? `${pick(['¡Corte! ✂️', '¡Cambio! ⚡', '¡Sin aviso! ⚡'])} `
+      : Math.random() < 0.4
+        ? `${pick(['Mezclando… 🎚️', 'Sin parar 🎚️', 'Seguimos en la mezcla 🎚️'])} `
+        : '';
+  return lead + pick(by[reason ?? 'random']) + extra;
 }
 
 function introFor(vibe: DjVibe): string {
@@ -157,49 +239,91 @@ function introFor(vibe: DjVibe): string {
   return `${hi} Aquí DJ Melo Caramelo en la cabina 🍬🎧 ${v[vibe]}`;
 }
 
-/* ───────── Voz ───────── */
+/* ───────── Voz ─────────
+ * Desde el APK 12 la voz la pone el módulo propio de la app (no se apaga cuando Android cierra
+ * la ventana). En APKs anteriores se usa expo-speech.
+ */
 
-const HAS_VOICE = Platform.OS === 'web' || !!requireOptionalNativeModule('ExpoSpeech');
+const NATIVE_VOICE = !!SonoraEq?.speak;
+const HAS_VOICE = Platform.OS === 'web' || NATIVE_VOICE || !!requireOptionalNativeModule('ExpoSpeech');
 /** El teléfono puede hablar (en APKs viejos el DJ solo escribe). */
 export const DJ_VOICE = HAS_VOICE;
+/** Cuánto baja la música mientras habla. */
+const DUCK = 0.3;
 
 /** Quita emojis y comillas para que la voz no los lea. */
 function forVoice(text: string) {
   return text
     .replace(/\p{Extended_Pictographic}|️|‍/gu, '')
     .replace(/[«»"]/g, '')
+    .replace(/…/g, ',')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
 
+let utterSeq = 0;
+let currentUtter = '';
+/** Vigilante: si el teléfono nunca avisa que terminó de hablar, la música vuelve a su volumen. */
+let speakingUntil = 0;
+
+function endSpeech(id?: string) {
+  if (id && id !== currentUtter) return;
+  currentUtter = '';
+  speakingUntil = 0;
+  if (useDj.getState().speaking) useDj.setState({ speaking: false });
+  setDuck(1);
+  refreshVolume();
+}
+
+if (NATIVE_VOICE) {
+  try {
+    SonoraEq!.addListener!('onSpeech', (e) => {
+      if (e.state !== 'start') endSpeech(e.id);
+    });
+  } catch {}
+}
+
 async function speak(text: string) {
   if (!HAS_VOICE || !useDj.getState().voice) return;
+  const clean = forVoice(text);
+  if (!clean) return;
+  const id = `dj${++utterSeq}`;
+  currentUtter = id;
+  speakingUntil = Date.now() + 5000 + clean.length * 110;
+  useDj.setState({ speaking: true });
+  setDuck(DUCK); // baja la música mientras habla, como en la radio
+  refreshVolume();
   try {
+    if (NATIVE_VOICE) {
+      const ok = await SonoraEq!.speak!(id, clean, 1.02, 1.05);
+      if (!ok) endSpeech(id);
+      return;
+    }
     const Speech = await import('expo-speech');
     await Speech.stop();
-    const done = () => {
-      useDj.setState({ speaking: false });
-      setDuck(1);
-      refreshVolume();
-    };
-    useDj.setState({ speaking: true });
-    setDuck(0.25); // baja la música mientras habla, como en la radio
-    refreshVolume();
-    Speech.speak(forVoice(text), { language: 'es-ES', rate: 1.05, pitch: 1.05, onDone: done, onStopped: done, onError: done });
+    if (currentUtter !== id) return;
+    Speech.speak(clean, {
+      language: 'es',
+      rate: 1.02,
+      pitch: 1.05,
+      onDone: () => endSpeech(id),
+      onStopped: () => endSpeech(id),
+      onError: () => endSpeech(id),
+    });
   } catch {
-    useDj.setState({ speaking: false });
-    setDuck(1);
+    endSpeech(id);
   }
 }
 
 async function hush() {
-  if (!HAS_VOICE) return;
-  try {
-    const Speech = await import('expo-speech');
-    await Speech.stop();
-  } catch {}
-  setDuck(1);
-  useDj.setState({ speaking: false });
+  currentUtter = '';
+  if (HAS_VOICE) {
+    try {
+      if (NATIVE_VOICE) await SonoraEq!.stopSpeaking?.();
+      else await (await import('expo-speech')).stop();
+    } catch {}
+  }
+  endSpeech();
 }
 
 function say(text: string, withVoice: boolean) {
@@ -218,7 +342,7 @@ export function startDj(vibe: DjVibe = useDj.getState().vibe) {
   if (!all.length) return;
   const { tracks, reasons } = buildSet(vibe, all, new Set());
   useDj.setState({ active: true, vibe, reasons });
-  setForcedFade(FADE_SECS);
+  setMixPlan(planFor);
   skipNextLine = true; // la primera canción la presenta el saludo
   tracksSinceVoice = 0;
   playTracks(tracks, 0, { shuffle: false, source: 'dj' });
@@ -235,8 +359,13 @@ export function nextVibe() {
 export function stopDj() {
   if (!useDj.getState().active) return;
   useDj.setState({ active: false, line: null });
-  setForcedFade(0);
+  setMixPlan(null);
   hush();
+}
+
+/** Cambia cómo mezcla; se nota desde la próxima canción. */
+export function setDjStyle(style: MixStyle) {
+  useDj.setState({ style });
 }
 
 export function setDjVoice(on: boolean) {
@@ -245,6 +374,9 @@ export function setDjVoice(on: boolean) {
 }
 
 setPlayerHooks({
+  onTick: () => {
+    if (speakingUntil && Date.now() > speakingUntil) endSpeech();
+  },
   onQueueReplaced: (source) => {
     // Si pones otra cosa, el DJ se despide
     if (source !== 'dj') stopDj();
@@ -258,8 +390,8 @@ setPlayerHooks({
       skipNextLine = false;
     } else {
       tracksSinceVoice++;
-      // Habla cada dos o tres canciones; en las demás solo escribe
-      const talk = tracksSinceVoice >= 2 && Math.random() < 0.7;
+      // Habla en voz alta cada dos canciones (cada tres en la mezcla rápida); en las demás solo escribe
+      const talk = tracksSinceVoice >= (dj.style === 'rapida' ? 3 : 2);
       if (talk) tracksSinceVoice = 0;
       say(lineFor(t, dj.reasons[id]), talk);
     }

@@ -1,10 +1,11 @@
-import { AudioPlaylist, createAudioPlaylist, setAudioModeAsync } from 'expo-audio';
+import { AudioPlayer, AudioPlaylist, AudioStatus, createAudioPlayer, createAudioPlaylist, setAudioModeAsync } from 'expo-audio';
 import { Platform } from 'react-native';
+import { create } from 'zustand';
 import { shuffleArray } from './format';
 import { getTrack, usePlayer, useUser } from './store';
 import { showToast } from './toast';
 import { startWidgetSync } from '../widgets/sync';
-import { attachEq, retryEq } from './eq';
+import { attachEq, retryEq, shareEq } from './eq';
 import { cancelSleep, SLEEP_FADE_SECS, useSleep } from './sleep';
 import type { RepeatMode, Track } from './types';
 
@@ -24,6 +25,8 @@ type PlayerHooks = {
   onTrackStarted?: (trackId: string) => void;
   /** Se cargó una cola nueva; `source` dice quién la cargó (p. ej. 'dj'). */
   onQueueReplaced?: (source?: string) => void;
+  /** Mientras suena, más o menos una vez por segundo (también con la pantalla apagada). */
+  onTick?: () => void;
 };
 let hooks: PlayerHooks = {};
 export function setPlayerHooks(h: PlayerHooks) {
@@ -34,10 +37,14 @@ let duck = 1;
 export function setDuck(v: number) {
   duck = v;
 }
-/** Fundido forzado entre canciones (segundos), aunque esté apagado en Ajustes. 0 = no. */
-let forcedFade = 0;
-export function setForcedFade(secs: number) {
-  forcedFade = secs;
+let lastTick = 0;
+function tick() {
+  const now = Date.now();
+  if (now - lastTick < 900) return;
+  lastTick = now;
+  try {
+    hooks.onTick?.();
+  } catch {}
 }
 let lockScreenOn = false;
 /** Mientras reorganizamos la cola, ignoramos los eventos intermedios de cambio de pista. */
@@ -124,20 +131,33 @@ function createNative() {
     if (s.playing) {
       retryEq();
       if (checkSleepTimer()) return;
-      applyVolume(volumeFor(s.currentTime, s.duration));
+      if (mixPlan) mixTick();
+      else applyVolume(volumeFor(s.currentTime, s.duration));
+      tick();
     }
-    usePlayer.getState().set({
-      playing: s.playing,
-      position: s.currentTime,
-      duration: s.duration,
-      buffering: s.isBuffering,
-    });
+    if (mixPlan) syncDeck(s.playing, s.isBuffering);
+    // Con el DJ, la posición la marca el plato que suena con la canción actual
+    const mainIsCurrent = !mixPlan || cur() === 'main';
+    usePlayer.getState().set(
+      mainIsCurrent
+        ? { playing: s.playing, position: s.currentTime, duration: s.duration, buffering: s.isBuffering }
+        : { playing: s.playing, buffering: s.isBuffering },
+    );
+    if (mixPlan && mainIsCurrent && s.playing && s.currentIndex === usePlayer.getState().index) {
+      maybeStartMix(s.currentTime, s.duration);
+    }
   });
 
   created.addListener('trackChanged', ({ currentIndex }) => {
     if (pl !== created || Date.now() < quietUntil) return;
     const p = usePlayer.getState();
-    if (currentIndex === p.index) return;
+    if (currentIndex === p.index) {
+      // La playlist llegó sola a la canción que ya entraba por el otro plato
+      if (mixFade?.from === 'main') finishFade();
+      return;
+    }
+    // Cambio desde la notificación (o fin de la lista): el segundo plato se calla
+    if (mixPlan && (live === 'deck' || mixFade)) stopDeck();
     p.set({ index: currentIndex, position: 0 });
     if (useSleep.getState().endOfTrack) {
       // Temporizador "al terminar la canción": la anterior ya terminó
@@ -147,6 +167,7 @@ function createNative() {
       showToast('Temporizador: música pausada');
     }
     onTrackStarted();
+    if (mixPlan) remix();
   });
 }
 
@@ -154,6 +175,12 @@ function createNative() {
 
 let currentVolume = 1;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+/** Después de cambiar de canción, vuelve a aplicar el volumen aunque no haya cambiado (en web la canción precargada trae el suyo). */
+function forceVolume(v: number) {
+  currentVolume = -1;
+  applyVolume(v);
+}
 
 function applyVolume(v: number) {
   if (!pl || v === currentVolume) return;
@@ -167,8 +194,8 @@ function applyVolume(v: number) {
 function volumeFor(time: number, duration: number): number {
   let v = duck;
   const st = useUser.getState().settings;
-  if (st.crossfade || forcedFade) {
-    const f = forcedFade || st.crossfadeSecs || 4;
+  if (st.crossfade) {
+    const f = st.crossfadeSecs || 4;
     if (duration > f * 3) v = Math.min(v, clamp01((duration - time) / f));
     v = Math.min(v, clamp01(time / f));
   }
@@ -182,6 +209,7 @@ function checkSleepTimer(): boolean {
   const endsAt = useSleep.getState().endsAt;
   if (!endsAt || Date.now() < endsAt || !pl) return false;
   pl.pause();
+  pauseDeck();
   cancelSleep();
   applyVolume(1);
   usePlayer.getState().set({ playing: false });
@@ -189,8 +217,339 @@ function checkSleepTimer(): boolean {
   return true;
 }
 
+/* ───────── Mezcla tipo DJ: dos platos ─────────
+ * Con el DJ, la siguiente canción entra mientras la actual se va (suenan las dos a la vez) y
+ * cada canción se corta donde diga el DJ. La playlist nativa es el plato principal: tiene la
+ * notificación, la pantalla de bloqueo y el ecualizador. Un segundo reproductor hace de otro
+ * plato y se turnan. Mientras suena el segundo, la playlist sigue con la misma canción en
+ * silencio, así la notificación y sus botones siguen funcionando.
+ * Todo avanza con los eventos de los reproductores y no con temporizadores, porque con la
+ * pantalla apagada Android no ejecuta los temporizadores de la app.
+ */
+
+/** Dónde entra la canción, dónde empieza a mezclarse con la siguiente y cuánto dura esa mezcla (segundos). */
+export type MixCue = { cueIn: number; cueOut: number; fade: number };
+type Deck = 'main' | 'deck';
+
+const QUICK_MIX = 2.5;
+let mixPlan: ((trackId: string, duration: number) => MixCue) | null = null;
+let deck: AudioPlayer | null = null;
+let deckVolume = 0;
+let deckLastPos = -1;
+let deckLastMove = 0;
+let deckWaitSince = 0;
+/** Plato que suena con la canción actual cuando no hay mezcla en curso. */
+let live: Deck = 'main';
+let mixFade: { from: Deck; to: Deck; secs: number; elapsed: number; last: number } | null = null;
+/** Corte de la canción actual. */
+let liveCue: MixCue | null = null;
+let liveCueId = '';
+
+/** Para la interfaz: hay una mezcla en curso. */
+export const useMix = create<{ mixing: boolean; quick: boolean }>(() => ({ mixing: false, quick: false }));
+
+/** Enciende (con el plan de cortes del DJ) o apaga la mezcla de dos platos. */
+export function setMixPlan(plan: ((trackId: string, duration: number) => MixCue) | null) {
+  mixPlan = plan;
+  liveCue = null;
+  liveCueId = '';
+  if (plan) {
+    mixVolumes();
+    return;
+  }
+  settleMix(true);
+  if (deck) {
+    try {
+      deck.remove();
+    } catch {}
+    deck = null;
+  }
+  const s = usePlayer.getState();
+  applyVolume(volumeFor(s.position, s.duration));
+}
+
+/** Plato que lleva la canción que muestra la app. */
+function cur(): Deck {
+  return mixFade ? mixFade.to : live;
+}
+
+function deckInUse() {
+  return !!deck && (live === 'deck' || !!mixFade);
+}
+
+function pauseDeck() {
+  try {
+    deck?.pause();
+  } catch {}
+}
+
+function setDeckVolume(v: number) {
+  if (!deck || v === deckVolume) return;
+  deckVolume = v;
+  try {
+    deck.volume = v;
+  } catch {}
+}
+
+function setVol(d: Deck, v: number) {
+  if (d === 'main') applyVolume(v);
+  else setDeckVolume(v);
+}
+
+/** Volumen máximo de ahora: baja cuando habla el DJ y al final del temporizador. */
+function baseVolume(): number {
+  let v = duck;
+  const endsAt = useSleep.getState().endsAt;
+  if (endsAt) v = Math.min(v, clamp01((endsAt - Date.now()) / (SLEEP_FADE_SECS * 1000)));
+  return v;
+}
+
+const step = (v: number) => Math.round(v * 50) / 50;
+
+function mixVolumes() {
+  const base = baseVolume();
+  if (mixFade) {
+    const p = clamp01(mixFade.elapsed / (mixFade.secs * 1000));
+    // Curvas de potencia constante: el volumen total no se cae a la mitad de la mezcla
+    setVol(mixFade.to, step(Math.sin((p * Math.PI) / 2) * base));
+    setVol(mixFade.from, step(Math.cos((p * Math.PI) / 2) * base));
+  } else {
+    setVol(live, step(base));
+    setVol(live === 'main' ? 'deck' : 'main', 0);
+  }
+}
+
+/** Como mixVolumes, pero aplicando todo de nuevo (después de cambiar de canción). */
+function remix() {
+  currentVolume = -1;
+  deckVolume = -1;
+  mixVolumes();
+}
+
+/** Avanza la mezcla en curso. Se llama con cada evento de los reproductores mientras suenan. */
+function mixTick() {
+  if (mixFade) {
+    const now = Date.now();
+    const dt = Math.min(600, Math.max(0, now - mixFade.last));
+    mixFade.last = now;
+    mixFade.elapsed += dt * (usePlayer.getState().rate || 1);
+    if (mixFade.elapsed >= mixFade.secs * 1000) {
+      finishFade();
+      return;
+    }
+  }
+  mixVolumes();
+}
+
+function nextIndexOf(s: { index: number; queue: string[]; repeat: RepeatMode }) {
+  if (s.index + 1 < s.queue.length) return s.index + 1;
+  return s.repeat === 'all' && s.queue.length > 1 ? 0 : -1;
+}
+
+function cueFor(id: string, duration: number, pos: number): MixCue | null {
+  if (!mixPlan) return null;
+  if (liveCueId !== id || !liveCue) {
+    const c = mixPlan(id, duration);
+    // Si la canción ya iba más allá del corte (p. ej. al volver a abrir la app), se deja sonar un rato
+    liveCue = pos > c.cueOut - 5 ? { ...c, cueOut: pos + 20 } : c;
+    liveCueId = id;
+  }
+  return liveCue;
+}
+
+/** Si la canción actual llegó a su punto de corte, empieza la mezcla con la siguiente. */
+function maybeStartMix(pos: number, duration: number) {
+  if (!mixPlan || mixFade || Date.now() < quietUntil) return;
+  const s = usePlayer.getState();
+  if (s.repeat === 'one' || useSleep.getState().endOfTrack) return;
+  const id = s.queue[s.index];
+  const cue = id ? cueFor(id, duration, pos) : null;
+  if (!cue) return;
+  const out = duration > 0 ? Math.min(cue.cueOut, duration - cue.fade - 0.5) : cue.cueOut;
+  if (pos >= out) startMix(cue.fade);
+}
+
+/** Hace entrar la siguiente canción por el otro plato. Devuelve false si no hay siguiente. */
+function startMix(secs: number): boolean {
+  if (!pl || !mixPlan) return false;
+  const s = usePlayer.getState();
+  const ni = nextIndexOf(s);
+  const t = ni >= 0 ? getTrack(s.queue[ni]) : undefined;
+  if (!t) return false;
+  const cue = mixPlan(t.id, t.duration);
+  const to: Deck = live === 'main' ? 'deck' : 'main';
+  if (to === 'deck') {
+    if (deck) deck.replace(source(t));
+    else {
+      deck = createAudioPlayer(source(t), { updateInterval: 250 });
+      const d = deck;
+      d.addListener('playbackStatusUpdate', (st) => onDeckStatus(d, st));
+    }
+    deckVolume = -1;
+    setDeckVolume(0);
+    shareEq(deck);
+    try {
+      deck.playbackRate = s.rate;
+    } catch {}
+    if (cue.cueIn > 0) deck.seekTo(cue.cueIn).catch(() => {});
+    deck.play();
+    deckLastPos = -1;
+    deckLastMove = Date.now();
+    deckWaitSince = 0;
+  } else {
+    quiet();
+    pl.skipTo(ni);
+    forceVolume(0);
+    if (cue.cueIn > 0) pl.seekTo(cue.cueIn).catch(() => {});
+    if (!pl.playing) pl.play();
+  }
+  mixFade = { from: live, to, secs: Math.max(0.5, secs), elapsed: 0, last: Date.now() };
+  liveCue = cue;
+  liveCueId = t.id;
+  useMix.setState({ mixing: true, quick: secs <= QUICK_MIX });
+  s.set({ index: ni, position: cue.cueIn, duration: t.duration || 0 });
+  onTrackStarted();
+  mixVolumes();
+  return true;
+}
+
+/** Termina la mezcla: el plato que entró queda solo. */
+function finishFade() {
+  const f = mixFade;
+  if (!f) return;
+  mixFade = null;
+  live = f.to;
+  useMix.setState({ mixing: false });
+  if (f.from === 'main') {
+    // La playlist sigue, en silencio, con la canción que ahora suena en el segundo plato
+    if (pl) {
+      quiet();
+      pl.skipTo(usePlayer.getState().index);
+      forceVolume(0);
+      const pos = deck?.currentTime ?? 0;
+      if (pos > 3) pl.seekTo(pos - 2).catch(() => {});
+      updateLockScreen();
+    }
+  } else {
+    pauseDeck();
+    setDeckVolume(0);
+  }
+  mixVolumes();
+}
+
+/** Calla el segundo plato y deja sólo la playlist (sin tocar su posición). */
+function stopDeck() {
+  mixFade = null;
+  live = 'main';
+  if (useMix.getState().mixing) useMix.setState({ mixing: false });
+  if (deck) {
+    pauseDeck();
+    setDeckVolume(0);
+  }
+}
+
+/**
+ * Antes de que el usuario cambie algo (otra canción, el orden, quitar de la cola…): termina de
+ * golpe cualquier mezcla y deja sonando sólo la playlist, en el mismo punto si `keepPosition`.
+ */
+function settleMix(keepPosition: boolean) {
+  if (!deck && !mixFade && live === 'main') return;
+  if (mixFade) finishFade();
+  if (live === 'deck') {
+    const pos = deck?.currentTime ?? 0;
+    stopDeck();
+    if (keepPosition) pl?.seekTo(pos).catch(() => {});
+  }
+  if (mixPlan) mixVolumes();
+}
+
+/** El segundo plato sigue a la playlist cuando la pausan o reanudan desde afuera (notificación, audífonos…). */
+function syncDeck(playing: boolean, buffering: boolean) {
+  if (!deckInUse() || Date.now() < quietUntil) return;
+  const d = deck!;
+  if (!playing) {
+    if (!buffering && d.playing) pauseDeck();
+    deckWaitSince = 0;
+    deckLastMove = Date.now();
+    return;
+  }
+  if (!d.playing) {
+    const ended = d.duration > 0 && d.currentTime >= d.duration - 0.5;
+    if (ended && live === 'deck' && !mixFade) return;
+    // Si el segundo plato no arranca (archivo dañado, etc.), la canción sigue por la playlist
+    if (!deckWaitSince) deckWaitSince = Date.now();
+    else if (Date.now() - deckWaitSince > 8000) {
+      deckFailed();
+      return;
+    }
+    d.play();
+    return;
+  }
+  deckWaitSince = 0;
+  if (Date.now() - deckLastMove > 6000) deckFailed();
+}
+
+function deckFailed() {
+  const s = usePlayer.getState();
+  stopDeck();
+  if (!pl) return;
+  quiet();
+  pl.skipTo(s.index);
+  if (!pl.playing) pl.play();
+  remix();
+}
+
+function onDeckStatus(d: AudioPlayer, st: AudioStatus) {
+  if (d !== deck || !mixPlan || !(live === 'deck' || mixFade)) return;
+  if ((st as AudioStatus & { error?: string | null }).error) {
+    deckFailed();
+    return;
+  }
+  if (st.currentTime !== deckLastPos) {
+    deckLastPos = st.currentTime;
+    deckLastMove = Date.now();
+  }
+  if (st.playing) mixTick();
+  if (cur() === 'deck') {
+    const p = usePlayer.getState();
+    p.set({ position: st.currentTime, duration: st.duration || p.duration });
+    if (st.playing && !mixFade) maybeStartMix(st.currentTime, st.duration);
+  }
+  if (st.didJustFinish && live === 'deck' && !mixFade) deckFinished();
+}
+
+/** La canción del segundo plato terminó sin mezclarse (no había siguiente o hay temporizador). */
+function deckFinished() {
+  const s = usePlayer.getState();
+  if (s.repeat === 'one' && deck) {
+    deck.seekTo(0).catch(() => {});
+    deck.play();
+    return;
+  }
+  const sleepNow = useSleep.getState().endOfTrack;
+  if (!sleepNow && startMix(1)) return;
+  stopDeck();
+  if (!pl) return;
+  const ni = nextIndexOf(s);
+  quiet();
+  pl.pause();
+  if (ni >= 0) {
+    pl.skipTo(ni);
+    pl.seekTo(0).catch(() => {});
+    s.set({ index: ni, position: 0, playing: false });
+  } else {
+    s.set({ playing: false });
+  }
+  if (sleepNow) {
+    cancelSleep();
+    showToast('Temporizador: música pausada');
+  }
+  remix();
+}
+
 /** Descarta la playlist nativa y crea otra con la misma cola, empezando en `index`. */
 function rebuild(index: number, autoplay: boolean) {
+  stopDeck();
   const old = pl;
   try {
     if (lockScreenOn) old?.clearLockScreenControls();
@@ -267,6 +626,10 @@ function onTrackStarted() {
 
 /** Aplica el volumen al instante (por ejemplo, al bajar la música cuando habla el DJ). */
 export function refreshVolume() {
+  if (mixPlan) {
+    mixVolumes();
+    return;
+  }
   const s = usePlayer.getState();
   applyVolume(volumeFor(s.position, s.duration));
 }
@@ -307,6 +670,7 @@ export function useCurrentTrack(): Track | undefined {
 /** Carga una lista de canciones en la cola y empieza a reproducir. */
 export function playTracks(tracks: Track[], startIndex = 0, opts: { shuffle?: boolean; source?: string } = {}) {
   if (!pl || !tracks.length) return;
+  settleMix(false);
   try {
     hooks.onQueueReplaced?.(opts.source);
   } catch {}
@@ -332,6 +696,7 @@ export function playTracks(tracks: Track[], startIndex = 0, opts: { shuffle?: bo
   pl.skipTo(index);
   pl.play();
   onTrackStarted();
+  if (mixPlan) remix();
 }
 
 export function shufflePlay(tracks: Track[]) {
@@ -342,15 +707,26 @@ export function togglePlay() {
   if (!pl) return;
   const s = usePlayer.getState();
   if (healIfBroken(s.index, true)) return;
-  if (pl.playing) pl.pause();
-  else if (s.index >= 0) {
+  if (pl.playing) {
+    pl.pause();
+    pauseDeck();
+  } else if (s.index >= 0) {
     pl.play();
+    if (deckInUse()) {
+      deckLastMove = Date.now();
+      deck!.play();
+    }
     if (!lockScreenOn) updateLockScreen();
   }
 }
 
 export function next() {
   if (!pl) return;
+  // Con el DJ, "siguiente" es una mezcla rápida
+  if (mixPlan && !broken) {
+    if (mixFade) finishFade();
+    if (startMix(QUICK_MIX)) return;
+  }
   const s = usePlayer.getState();
   const last = s.index >= s.queue.length - 1;
   if (last && s.repeat === 'off') return;
@@ -363,6 +739,7 @@ export function next() {
 
 export function previous() {
   if (!pl) return;
+  settleMix(false);
   const s = usePlayer.getState();
   if (broken) {
     rebuild(Math.max(0, s.index - 1), true);
@@ -377,6 +754,7 @@ export function previous() {
 
 export function skipTo(index: number) {
   if (!pl) return;
+  settleMix(false);
   consecutiveFailures = 0;
   if (healIfBroken(index, true)) return;
   quiet();
@@ -384,10 +762,21 @@ export function skipTo(index: number) {
   usePlayer.getState().set({ index, position: 0 });
   if (!pl.playing) pl.play();
   onTrackStarted();
+  if (mixPlan) remix();
 }
 
 export function seek(seconds: number) {
   usePlayer.getState().set({ position: seconds });
+  if (mixPlan) {
+    if (mixFade) finishFade();
+    // Si adelantas hasta cerca del corte, el DJ espera un poco más antes de mezclar
+    if (liveCue) liveCue = { ...liveCue, cueOut: Math.max(liveCue.cueOut, seconds + 20) };
+    if (live === 'deck' && deck) {
+      deck.seekTo(seconds).catch(() => {});
+      pl?.seekTo(Math.max(0, seconds - 2)).catch(() => {});
+      return;
+    }
+  }
   pl?.seekTo(seconds).catch(() => {});
 }
 
@@ -399,6 +788,9 @@ function applyRate(rate: number) {
   if (!pl) return;
   try {
     pl.playbackRate = rate;
+  } catch {}
+  try {
+    if (deck) deck.playbackRate = rate;
   } catch {}
 }
 
@@ -455,6 +847,7 @@ function scheduleShuffle(delay: number) {
 
 function applyShuffle() {
   shuffleTimer = null;
+  settleMix(true);
   const s = usePlayer.getState();
   const shuffle = s.shuffle;
   if (shuffle === appliedShuffle) return; // se tocó un número par de veces: nada que cambiar
@@ -496,6 +889,7 @@ export function playNext(trackId: string) {
     playTracks([t]);
     return;
   }
+  if (mixFade) finishFade();
   quiet();
   pl.insert(source(t), s.index + 1);
   const queue = [...s.queue];
@@ -516,6 +910,7 @@ export function addToQueue(trackId: string) {
 }
 
 export function removeFromQueue(index: number) {
+  if (mixFade) finishFade();
   const s = usePlayer.getState();
   if (!pl || index === s.index || index < 0 || index >= s.queue.length) return;
   quiet();
@@ -526,6 +921,7 @@ export function removeFromQueue(index: number) {
 
 /** Quita una canción (borrada del teléfono) de la cola sin cortar la música si no es la actual. */
 export function dropFromQueue(trackId: string) {
+  settleMix(true);
   const s = usePlayer.getState();
   if (!s.queue.includes(trackId)) return;
   const baseQueue = s.baseQueue.filter((id) => id !== trackId);
