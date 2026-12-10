@@ -259,6 +259,8 @@ type PlayerState = {
   position: number;
   duration: number;
   buffering: boolean;
+  /** Velocidad de reproducción (1 = normal). */
+  rate: number;
   set: (p: Partial<PlayerState>) => void;
 };
 
@@ -274,6 +276,7 @@ export const usePlayer = create<PlayerState>()(
       position: 0,
       duration: 0,
       buffering: false,
+      rate: 1,
       set: (p) => set(p),
     }),
     {
@@ -286,6 +289,7 @@ export const usePlayer = create<PlayerState>()(
         shuffle: s.shuffle,
         repeat: s.repeat,
         position: s.position,
+        rate: s.rate,
       }),
     },
   ),

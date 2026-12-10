@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { create } from "zustand";
 import { deleteTrack } from "../lib/deleteTrack";
 import { changeCover } from "../lib/edits";
-import { addToQueue, playNext } from "../lib/player";
+import { addToQueue, formatRate, playNext, RATES, setRate } from "../lib/player";
 import {
   cancelSleep,
   formatRemaining,
@@ -27,7 +27,7 @@ import {
   useSleep,
 } from "../lib/sleep";
 import { startRadio } from "../lib/discover";
-import { getTrack, useLibrary, useUser } from "../lib/store";
+import { getTrack, useLibrary, usePlayer, useUser } from "../lib/store";
 import { UNKNOWN } from "../lib/types";
 import { Artwork } from "./Artwork";
 import { C, useAccent, themed } from "./ui";
@@ -39,6 +39,7 @@ type SheetState = {
   pickFor: string[] | null; // canciones a añadir a una lista
   iconFor: string | null; // canción a la que se le elige icono
   sleep: boolean; // hoja del temporizador abierta
+  speed: boolean; // hoja de velocidad abierta
   prompt: {
     id?: number;
     title: string;
@@ -58,6 +59,7 @@ const useSheets = create<SheetState>(() => ({
   prompt: null,
   iconFor: null,
   sleep: false,
+  speed: false,
 }));
 
 export function openTrackMenu(trackId: string, playlistId?: string) {
@@ -71,6 +73,9 @@ export function openIconPicker(trackId: string) {
 }
 export function openSleepTimer() {
   useSheets.setState({ sleep: true });
+}
+export function openSpeed() {
+  useSheets.setState({ speed: true });
 }
 let promptSeq = 0;
 export function openPrompt(p: NonNullable<SheetState["prompt"]>) {
@@ -471,6 +476,41 @@ function SleepTimerSheet() {
   );
 }
 
+/* ───────── velocidad de reproducción ───────── */
+
+function SpeedSheet() {
+  const open = useSheets((s) => s.speed);
+  const rate = usePlayer((s) => s.rate);
+  const accent = useAccent();
+  const close = () => useSheets.setState({ speed: false });
+  return (
+    <BottomSheet visible={open} onClose={close}>
+      <Text style={styles.sheetTitle}>Velocidad</Text>
+      <Text style={[styles.hSub, { paddingHorizontal: 22, marginTop: -6, marginBottom: 8 }]}>
+        Más lenta o más rápida sin cambiar el tono. Útil para podcasts y audiolibros.
+      </Text>
+      <View style={styles.sleepGrid}>
+        {RATES.map((r) => {
+          const on = Math.abs(r - rate) < 0.01;
+          return (
+            <Pressable
+              key={r}
+              onPress={() => {
+                setRate(r);
+                close();
+              }}
+              style={[styles.sleepCell, on && { backgroundColor: accent }]}
+              accessibilityLabel={`Velocidad ${formatRate(r)}`}
+            >
+              <Text style={[styles.sleepNum, on && { color: "#111" }]}>{r === 1 ? "Normal" : formatRate(r)}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </BottomSheet>
+  );
+}
+
 /* ───────── diálogo con campo de texto ───────── */
 
 function PromptDialog() {
@@ -541,6 +581,7 @@ export function GlobalSheets() {
       <PlaylistPickerSheet />
       <IconPickerSheet />
       <SleepTimerSheet />
+      <SpeedSheet />
       <PromptDialog />
     </>
   );

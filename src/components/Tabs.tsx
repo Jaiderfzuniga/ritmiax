@@ -11,6 +11,7 @@ import { useLibrary, useUser, useVisibleTracks } from '../lib/store';
 import { CollectionKind, Track, UNKNOWN } from '../lib/types';
 import { Artwork } from './Artwork';
 import { MINI_HEIGHT } from './MiniPlayer';
+import { DjCard } from './Dj';
 import { HScroll } from './HScroll';
 import { MixCard } from './MixCard';
 import { openPrompt } from './Sheets';
@@ -119,6 +120,8 @@ export function ForYouTab({ onScan }: { onScan: () => void }) {
   return (
     <ScrollView contentContainerStyle={BOTTOM}>
       <PlayBar variant="glass" onShuffle={() => shufflePlay(tracks)} onPlay={() => playTracks(tracks, 0, { shuffle: false })} />
+
+      <DjCard />
 
       {now.tracks.length ? (
         <Pressable onPress={() => openCollection('smart', `slot${now.slot}`)} style={styles.nowWrap}>

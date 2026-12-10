@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
+import { router } from 'expo-router';
 import { ReactNode } from 'react';
 import { Alert, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -98,6 +99,12 @@ export default function SettingsScreen() {
           title={Platform.OS === 'web' ? 'Elegir archivos de audio' : 'Escanear música'}
           sub={scanning ? 'Escaneando…' : `${count} canciones en la biblioteca`}
           onPress={() => (Platform.OS === 'web' ? importFilesWeb() : scanLibrary())}
+        />
+        <Row
+          icon="copy-outline"
+          title="Buscar canciones duplicadas"
+          sub="Encuentra la misma canción repetida y borra las copias"
+          onPress={() => router.push('/duplicates')}
         />
         {settings.hiddenFolders.length ? (
           <>

@@ -12,9 +12,11 @@ import { SeekBar } from "../components/SeekBar";
 import {
   openPlaylistPicker,
   openSleepTimer,
+  openSpeed,
   openTrackMenu,
 } from "../components/Sheets";
 import { DiscGestures } from "../components/DiscGestures";
+import { DjBubble } from "../components/Dj";
 import { PlayerArt } from "../components/PlayerArt";
 import { LyricsView } from "../components/LyricsView";
 import { C, IconButton, useAccent, themed } from "../components/ui";
@@ -22,6 +24,7 @@ import { EQ_NATIVE, useEq } from "../lib/eq";
 import { useSleep } from "../lib/sleep";
 import {
   cycleRepeat,
+  formatRate,
   next,
   previous,
   seek,
@@ -40,6 +43,7 @@ export default function PlayerScreen() {
   const duration = usePlayer((s) => s.duration);
   const shuffle = usePlayer((s) => s.shuffle);
   const repeat = usePlayer((s) => s.repeat);
+  const rate = usePlayer((s) => s.rate);
   const queueLen = usePlayer((s) => s.queue.length);
   const index = usePlayer((s) => s.index);
   const isFav = useUser((s) =>
@@ -251,6 +255,16 @@ export default function PlayerScreen() {
           onPress={openSleepTimer}
           label="Temporizador de apagado"
         />
+        <Pressable
+          onPress={openSpeed}
+          hitSlop={8}
+          style={[styles.rateBtn, { borderColor: rate !== 1 ? accent : C.sub }]}
+          accessibilityLabel="Velocidad de reproducción"
+        >
+          <Text style={[styles.rateTxt, { color: rate !== 1 ? accent : C.sub }]}>
+            {formatRate(rate)}
+          </Text>
+        </Pressable>
         <IconButton
           name="share-social-outline"
           size={25}
@@ -268,6 +282,7 @@ export default function PlayerScreen() {
           label="Cola"
         />
       </View>
+      <DjBubble top={insets.top + 62} />
     </View>
   );
 }
@@ -285,6 +300,15 @@ const styles = themed(() => ({
     borderRadius: 18,
   },
   karaokeTxt: { color: "#111", fontWeight: "800", fontSize: 14 },
+  rateBtn: {
+    minWidth: 40,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    alignItems: "center",
+  },
+  rateTxt: { fontSize: 13, fontWeight: "800" },
   hintTxt: { color: C.faint, fontSize: 12, marginTop: 14 },
   wrap: { flex: 1, backgroundColor: C.scrim },
   top: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12 },

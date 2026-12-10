@@ -17,6 +17,28 @@ import type { RepeatMode, Track } from './types';
  */
 
 let pl: AudioPlaylist | null = null;
+
+/* Ganchos para el modo DJ (vive en dj.ts; así se evita una importación circular). */
+type PlayerHooks = {
+  /** Empezó a sonar una canción. */
+  onTrackStarted?: (trackId: string) => void;
+  /** Se cargó una cola nueva; `source` dice quién la cargó (p. ej. 'dj'). */
+  onQueueReplaced?: (source?: string) => void;
+};
+let hooks: PlayerHooks = {};
+export function setPlayerHooks(h: PlayerHooks) {
+  hooks = h;
+}
+/** Volumen máximo mientras habla el DJ (1 = sin bajar). */
+let duck = 1;
+export function setDuck(v: number) {
+  duck = v;
+}
+/** Fundido forzado entre canciones (segundos), aunque esté apagado en Ajustes. 0 = no. */
+let forcedFade = 0;
+export function setForcedFade(secs: number) {
+  forcedFade = secs;
+}
 let lockScreenOn = false;
 /** Mientras reorganizamos la cola, ignoramos los eventos intermedios de cambio de pista. */
 let quietUntil = 0;
@@ -88,6 +110,8 @@ function createNative() {
   pl = created;
   currentVolume = 1;
   attachEq(created);
+  // La playlist nueva empieza a velocidad normal
+  if (usePlayer.getState().rate !== 1) applyRate(usePlayer.getState().rate);
 
   created.addListener('playlistStatusUpdate', (s) => {
     if (pl !== created) return; // evento de una playlist ya descartada
@@ -141,10 +165,10 @@ function applyVolume(v: number) {
 
 /** Volumen según la posición: baja al final de la canción y sube al empezar la siguiente. */
 function volumeFor(time: number, duration: number): number {
-  let v = 1;
+  let v = duck;
   const st = useUser.getState().settings;
-  if (st.crossfade) {
-    const f = st.crossfadeSecs || 4;
+  if (st.crossfade || forcedFade) {
+    const f = forcedFade || st.crossfadeSecs || 4;
     if (duration > f * 3) v = Math.min(v, clamp01((duration - time) / f));
     v = Math.min(v, clamp01(time / f));
   }
@@ -236,6 +260,15 @@ function onTrackStarted() {
   if (!t || !pl) return;
   useUser.getState().registerPlay(t.id);
   updateLockScreen();
+  try {
+    hooks.onTrackStarted?.(t.id);
+  } catch {}
+}
+
+/** Aplica el volumen al instante (por ejemplo, al bajar la música cuando habla el DJ). */
+export function refreshVolume() {
+  const s = usePlayer.getState();
+  applyVolume(volumeFor(s.position, s.duration));
 }
 
 function updateLockScreen() {
@@ -272,8 +305,11 @@ export function useCurrentTrack(): Track | undefined {
 }
 
 /** Carga una lista de canciones en la cola y empieza a reproducir. */
-export function playTracks(tracks: Track[], startIndex = 0, opts: { shuffle?: boolean } = {}) {
+export function playTracks(tracks: Track[], startIndex = 0, opts: { shuffle?: boolean; source?: string } = {}) {
   if (!pl || !tracks.length) return;
+  try {
+    hooks.onQueueReplaced?.(opts.source);
+  } catch {}
   const base = tracks.map((t) => t.id);
   const shuffle = opts.shuffle ?? usePlayer.getState().shuffle;
   let order = base;
@@ -353,6 +389,29 @@ export function skipTo(index: number) {
 export function seek(seconds: number) {
   usePlayer.getState().set({ position: seconds });
   pl?.seekTo(seconds).catch(() => {});
+}
+
+/* ───────── Velocidad ───────── */
+
+export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+function applyRate(rate: number) {
+  if (!pl) return;
+  try {
+    pl.playbackRate = rate;
+  } catch {}
+}
+
+/** Cambia la velocidad de reproducción (0.5x a 2x); se mantiene entre canciones. */
+export function setRate(rate: number) {
+  const r = Math.min(2, Math.max(0.5, rate));
+  usePlayer.getState().set({ rate: r });
+  applyRate(r);
+}
+
+/** "1,25x" */
+export function formatRate(rate: number) {
+  return `${String(rate).replace('.', ',')}x`;
 }
 
 export function cycleRepeat() {
