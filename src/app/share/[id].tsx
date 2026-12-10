@@ -14,8 +14,8 @@ import { getTrack, useLibrary } from '../../lib/store';
 import { showToast } from '../../lib/toast';
 import { UNKNOWN, type Track } from '../../lib/types';
 
-/** APK que ya trae lo necesario para compartir imágenes. */
-const LATEST_APK = 'https://expo.dev/artifacts/eas/kdyD0sYcEXQ4ZpNGDH-tE96qsXASSNEc0IMVcjULWyg.apk';
+/** Siempre apunta al APK del último Release en GitHub (trae lo necesario para compartir imágenes). */
+const LATEST_APK = 'https://github.com/Jaiderfzuniga/sonora/releases/latest/download/Sonora.apk';
 
 type Look = 'cover' | 'vinyl';
 type Bg = 'auto' | 'sunset' | 'night' | 'neon';

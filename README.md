@@ -42,8 +42,8 @@ Está hecho con [Expo](https://expo.dev) y React Native.
 Sonora todavía no está en Google Play: se instala con un archivo APK.
 
 1. En el teléfono, abre el enlace del último APK con Chrome:
-   **[Descargar Sonora (APK)](https://expo.dev/artifacts/eas/kdyD0sYcEXQ4ZpNGDH-tE96qsXASSNEc0IMVcjULWyg.apk)**
-   *(versión 1.0.0, build 9, unos 100 MB)*
+   **[Descargar Sonora (APK)](https://github.com/Jaiderfzuniga/sonora/releases/latest/download/Sonora.apk)**
+   *(siempre baja la última versión, unos 100 MB; también está en [Releases](https://github.com/Jaiderfzuniga/sonora/releases))*
 2. Cuando termine la descarga, toca el archivo.
 3. Si Android avisa que no se pueden instalar apps de orígenes desconocidos, toca **Configuración** y activa **Permitir de esta fuente** para Chrome. Luego vuelve atrás.
 4. Toca **Instalar**. Si ya tenías Sonora, toca **Actualizar**: no pierdes tu música ni tus ajustes.
@@ -96,6 +96,14 @@ npx eas build -p android --profile preview
 ```
 
 Antes de compilar, sube `versionCode` en `app.json`. Al terminar, EAS entrega el enlace de descarga del APK.
+
+Para publicarlo, descarga el APK, llámalo `Sonora.apk` y crea un Release en GitHub (por ejemplo `v1.0.0-b10` para el build 10):
+
+```bash
+gh release create v1.0.0-b10 Sonora.apk --title "Sonora 1.0.0 (build 10)" --notes "Qué cambió"
+```
+
+El enlace `releases/latest/download/Sonora.apk` del README y de la app pasa a bajar ese APK sin cambiar nada más.
 
 ### Publicar una actualización sin APK nuevo
 
