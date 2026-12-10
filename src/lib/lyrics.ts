@@ -5,7 +5,7 @@ export type LyricLine = { time: number; text: string };
 export type Lyrics = { synced: LyricLine[] | null; plain: string | null; instrumental: boolean };
 
 const API = 'https://lrclib.net/api';
-const HEADERS = { 'Lrclib-Client': 'Sonora 1.0 (reproductor personal)' };
+const HEADERS = { 'Lrclib-Client': 'Ritmiax 1.0 (reproductor personal)' };
 const memory = new Map<string, Lyrics | null>();
 
 /** Convierte un texto LRC ("[01:23.45] verso") en líneas con tiempo. */

@@ -10,7 +10,7 @@ export function widgetData(): WidgetData {
   const accent = (/^#[0-9a-fA-F]{6}$/.test(u.theme.accent) ? u.theme.accent : '#FF9F0A') as `#${string}`;
   if (!t) {
     return {
-      title: 'Sonora',
+      title: 'Ritmiax',
       subtitle: 'Toca ▶ para escuchar tu música',
       playing: false,
       favorite: false,

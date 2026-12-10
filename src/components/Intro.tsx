@@ -212,7 +212,7 @@ export function Intro({ ready, name }: { ready: boolean; name?: string }) {
               { opacity: text, transform: [{ translateY: textY }] },
             ]}
           >
-            Sonora
+            Ritmiax
           </Animated.Text>
           <Animated.View style={[styles.bars, { opacity: text }]}>
             {BARS.map((p, i) => (

@@ -46,7 +46,7 @@ export function Drawer({ open, onClose, onScan, onGoTab }: { open: boolean; onCl
       <Pressable style={styles.backdrop} onPress={onClose} />
       <Animated.View style={[styles.panel, { width: W, paddingTop: insets.top + 24, transform: [{ translateX: x }] }]}>
         <View style={styles.brandRow}>
-          <Text style={styles.brand}>Sonora</Text>
+          <Text style={styles.brand}>Ritmiax</Text>
           <View style={[styles.logo, { backgroundColor: accent }]}>
             <Ionicons name="musical-notes" size={26} color="#111" />
           </View>

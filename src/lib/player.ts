@@ -226,7 +226,7 @@ function onPlaybackError(message?: string) {
   consecutiveFailures++;
   const p = usePlayer.getState();
   const failed = currentTrack();
-  console.warn('[Sonora] error de reproducción:', failed?.filename, message);
+  console.warn('[Ritmiax] error de reproducción:', failed?.filename, message);
 
   const nextIndex = p.index + 1;
   const hasNext = nextIndex < p.queue.length || (p.repeat === 'all' && p.queue.length > 1);
@@ -245,7 +245,7 @@ function onPlaybackError(message?: string) {
 
 // Sólo en desarrollo web: permite simular un fallo de reproducción para probar la recuperación.
 if (__DEV__ && Platform.OS === 'web') {
-  (globalThis as { __sonoraSimulateError?: () => void }).__sonoraSimulateError = () => onPlaybackError('simulado');
+  (globalThis as { __ritmiaxSimulateError?: () => void }).__ritmiaxSimulateError = () => onPlaybackError('simulado');
 }
 
 /** Si el reproductor quedó roto por un error, lo reconstruye antes de una acción del usuario. */

@@ -12,7 +12,8 @@ import type { Track, TrackEdit } from './types';
  */
 type BackupEdit = Omit<TrackEdit, 'orig' | 'artwork'> & { cover?: string };
 type Backup = {
-  app: 'sonora';
+  /** 'sonora' en las copias hechas antes del cambio de nombre. */
+  app: 'ritmiax' | 'sonora';
   version: 1;
   createdAt: string;
   favorites: string[];
@@ -60,7 +61,7 @@ async function buildBackup(): Promise<Backup> {
   }
 
   return {
-    app: 'sonora',
+    app: 'ritmiax',
     version: 1,
     createdAt: new Date().toISOString(),
     favorites: u.favorites.map(k).filter(Boolean) as string[],
@@ -76,7 +77,7 @@ async function buildBackup(): Promise<Backup> {
 function fileName() {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `sonora-copia-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`;
+  return `ritmiax-copia-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`;
 }
 
 /** Guarda la copia en la carpeta que elija el usuario (por ejemplo Descargas o Google Drive). */
@@ -137,8 +138,9 @@ export async function importBackup() {
     const text = await pickBackupText();
     if (!text) return;
     const b = JSON.parse(text) as Backup;
-    if (b?.app !== 'sonora') {
-      showToast('Ese archivo no es una copia de Sonora', 'error');
+    // También se aceptan las copias hechas cuando la app se llamaba Sonora
+    if (b?.app !== 'ritmiax' && b?.app !== 'sonora') {
+      showToast('Ese archivo no es una copia de Ritmiax', 'error');
       return;
     }
 

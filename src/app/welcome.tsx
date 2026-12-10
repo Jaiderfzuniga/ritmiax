@@ -102,7 +102,7 @@ function HeroPage() {
       </View>
       <Eq />
       <Text style={styles.kicker}>BIENVENIDO A</Text>
-      <Text style={styles.big}>Sonora</Text>
+      <Text style={styles.big}>Ritmiax</Text>
       <Text style={styles.body}>Toda la música de tu celular en un solo lugar, bonita, sin internet y sin anuncios.</Text>
     </>
   );
@@ -275,7 +275,7 @@ function ScanPage({ name, setName }: { name: string; setName: (v: string) => voi
               ? 'Sin permiso no puedo ver tus canciones. Puedes darlo desde los ajustes del celular.'
               : st.s === 'error'
                 ? 'Algo falló al buscar. Inténtalo otra vez.'
-                : 'Sonora busca las canciones guardadas en tu celular. Nada sale de tu teléfono.'}
+                : 'Ritmiax busca las canciones guardadas en tu celular. Nada sale de tu teléfono.'}
           </Text>
           {st.s === 'scanning' ? (
             <View style={styles.progressBox}>

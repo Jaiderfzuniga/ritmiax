@@ -109,7 +109,7 @@ function EditForm({ id }: { id: string }) {
         <Field label="Álbum" value={album} onChange={setAlbum} accent={accent} />
 
         <Text style={styles.note}>
-          Los cambios se guardan en Sonora (no modifican el archivo). Archivo: {track.filename}
+          Los cambios se guardan en Ritmiax (no modifican el archivo). Archivo: {track.filename}
         </Text>
 
         {edited ? (

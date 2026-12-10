@@ -16,7 +16,7 @@ export function askName(first = false) {
   openPrompt({
     title: first ? '¿Cómo te llamas? 👋' : 'Tu nombre',
     hint: first
-      ? 'Así te saludo cada vez que abras Sonora. Es opcional y se queda solo en tu celular.'
+      ? 'Así te saludo cada vez que abras Ritmiax. Es opcional y se queda solo en tu celular.'
       : 'Se muestra en la intro al abrir la app. Déjalo vacío para quitar el saludo.',
     placeholder: 'Tu nombre',
     initial: settings.userName,

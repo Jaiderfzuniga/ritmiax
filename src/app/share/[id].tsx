@@ -15,7 +15,7 @@ import { showToast } from '../../lib/toast';
 import { UNKNOWN, type Track } from '../../lib/types';
 
 /** Siempre apunta al APK del último Release en GitHub (trae lo necesario para compartir imágenes). */
-const LATEST_APK = 'https://github.com/Jaiderfzuniga/sonora/releases/latest/download/Sonora.apk';
+const LATEST_APK = 'https://github.com/Jaiderfzuniga/ritmiax/releases/latest/download/Ritmiax.apk';
 
 type Look = 'cover' | 'vinyl';
 type Bg = 'auto' | 'sunset' | 'night' | 'neon';
@@ -149,7 +149,7 @@ function Card({ track, look, bg, w }: { track: Track; look: Look; bg: Bg; w: num
         <View style={{ flex: 1 }} />
         <View style={cs.footer}>
           <Image source={require('../../../assets/logo.png')} style={{ width: 26, height: 26 }} contentFit="contain" />
-          <Text style={cs.brand}>Sonora</Text>
+          <Text style={cs.brand}>Ritmiax</Text>
         </View>
       </View>
     </View>
@@ -250,7 +250,7 @@ export default function ShareScreen() {
         {!image ? (
           <View style={{ alignItems: 'center', marginTop: 18, paddingHorizontal: 30 }}>
             <Text style={styles.note}>
-              Para enviar la tarjeta como imagen instala la versión nueva de Sonora (se instala encima, no pierdes nada). Mientras
+              Para enviar la tarjeta como imagen instala la versión nueva de Ritmiax (se instala encima, no pierdes nada). Mientras
               tanto se comparte como texto.
             </Text>
             <Pressable onPress={() => Linking.openURL(LATEST_APK)} style={[styles.apkBtn, { borderColor: accent }]}>

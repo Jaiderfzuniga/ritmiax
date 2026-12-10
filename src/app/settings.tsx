@@ -144,14 +144,14 @@ export default function SettingsScreen() {
         <Row
           icon="refresh-circle-outline"
           title="Restaurar copia"
-          sub="Elige un archivo de copia de Sonora (por ejemplo, en tu celular nuevo)"
+          sub="Elige un archivo de copia de Ritmiax (por ejemplo, en tu celular nuevo)"
           onPress={importBackup}
         />
 
         <Section accent={accent} title="Acerca de" />
         <Row
           icon="musical-notes-outline"
-          title="Sonora"
+          title="Ritmiax"
           sub={`Versión ${Constants.expoConfig?.version ?? '1.0.0'} · ${versionLabel()}`}
         />
         <Row

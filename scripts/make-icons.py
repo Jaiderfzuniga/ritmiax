@@ -1,4 +1,4 @@
-"""Genera el ícono y la imagen de inicio de Sonora (assets/*.png).
+"""Genera el ícono y la imagen de inicio de Ritmiax (assets/*.png).
 
 Diseño propio: disco con degradado naranja→rosa y barras de sonido blancas,
 sobre un fondo azul noche→morado.  Ejecutar:  python scripts/make-icons.py

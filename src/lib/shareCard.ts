@@ -15,7 +15,7 @@ export function canShareImage(): boolean {
 
 function shareText(track: Track) {
   const by = track.artist && track.artist !== UNKNOWN ? ` de ${track.artist}` : '';
-  return `🎧 Estoy escuchando "${track.title}"${by} en Sonora 🎶`;
+  return `🎧 Estoy escuchando "${track.title}"${by} en Ritmiax 🎶`;
 }
 
 /** Comparte la tarjeta como imagen (o el texto si no se puede). */

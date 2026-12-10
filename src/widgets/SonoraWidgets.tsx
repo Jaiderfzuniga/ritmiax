@@ -176,7 +176,7 @@ export function LargeWidget({ d }: { d: WidgetData }) {
         <Btn icon={ICON.prev} action="PREV" size={28} label="Anterior" />
         <PlayBtn d={d} size={50} />
         <Btn icon={ICON.next} action="NEXT" size={28} label="Siguiente" />
-        <Btn icon={ICON.notes} action="OPEN_APP" size={22} color={SUB} label="Abrir Sonora" />
+        <Btn icon={ICON.notes} action="OPEN_APP" size={22} color={SUB} label="Abrir Ritmiax" />
       </FlexWidget>
     </FlexWidget>
   );

@@ -12,7 +12,7 @@ import { playTracks } from '../lib/player';
 import { useUser, useVisibleTracks } from '../lib/store';
 import { UNKNOWN, type Track } from '../lib/types';
 
-/** Canciones repetidas: Sonora sugiere cuál conservar y deja borrar las copias. */
+/** Canciones repetidas: Ritmiax sugiere cuál conservar y deja borrar las copias. */
 export default function DuplicatesScreen() {
   const insets = useSafeAreaInsets();
   const accent = useAccent();
@@ -56,7 +56,7 @@ export default function DuplicatesScreen() {
             <View style={styles.head}>
               <Text style={styles.intro}>
                 Encontramos {plural(allCopies.length, 'copia de más', 'copias de más')} en{' '}
-                {plural(groups.length, 'canción', 'canciones')}. Sonora marca cuál conservar: la favorita, la que tiene
+                {plural(groups.length, 'canción', 'canciones')}. Ritmiax marca cuál conservar: la favorita, la que tiene
                 portada o la que más escuchas. Toca una canción para escucharla y comparar.
               </Text>
               <Pressable

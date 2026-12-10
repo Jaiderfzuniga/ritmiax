@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
-/** Colores del saludo: del naranja de Sonora al rosa y al morado. */
+/** Colores del saludo: del naranja de Ritmiax al rosa y al morado. */
 const STOPS = [
   [255, 179, 0],
   [255, 106, 61],

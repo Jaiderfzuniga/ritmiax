@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Sonora",
+    "name": "Ritmiax",
     "slug": "music",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -29,7 +29,7 @@
         "android.permission.READ_MEDIA_AUDIO",
         "android.permission.RECORD_AUDIO"
       ],
-      "versionCode": 10
+      "versionCode": 11
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -49,7 +49,7 @@
       [
         "expo-media-library",
         {
-          "photosPermission": "Sonora necesita acceso a tu música para reproducirla.",
+          "photosPermission": "Ritmiax necesita acceso a tu música para reproducirla.",
           "savePhotosPermission": false,
           "isAccessMediaLocationEnabled": false,
           "granularPermissions": [
@@ -60,7 +60,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Sonora usa tus fotos solo si eliges una como fondo.",
+          "photosPermission": "Ritmiax usa tus fotos solo si eliges una como fondo.",
           "cameraPermission": false
         }
       ],
@@ -84,7 +84,7 @@
           "widgets": [
             {
               "name": "SonoraSimple",
-              "label": "Sonora · Simple",
+              "label": "Ritmiax · Simple",
               "description": "Título y controles",
               "minWidth": "110dp",
               "minHeight": "50dp",
@@ -96,7 +96,7 @@
             },
             {
               "name": "SonoraClasico",
-              "label": "Sonora · Clásico",
+              "label": "Ritmiax · Clásico",
               "description": "Carátula, favorito y controles",
               "minWidth": "250dp",
               "minHeight": "60dp",
@@ -108,7 +108,7 @@
             },
             {
               "name": "SonoraGrande",
-              "label": "Sonora · Grande",
+              "label": "Ritmiax · Grande",
               "description": "Carátula grande, cola y controles",
               "minWidth": "250dp",
               "minHeight": "120dp",
