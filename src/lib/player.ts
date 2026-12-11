@@ -47,6 +47,8 @@ function tick() {
   } catch {}
 }
 let lockScreenOn = false;
+/** Cuántas canciones conoce la notificación de Android (ver `growSession`). */
+let sessionSize = 0;
 /** Mientras reorganizamos la cola, ignoramos los eventos intermedios de cambio de pista. */
 let quietUntil = 0;
 function quiet(ms = 400) {
@@ -567,6 +569,7 @@ function rebuild(index: number, autoplay: boolean) {
     const t = getTrack(id);
     if (t) pl!.add(source(t));
   }
+  quiet();
   const i = Math.max(0, Math.min(index, s.queue.length - 1));
   if (i > 0) pl!.skipTo(i);
   s.set({ index: i, position: 0, playing: autoplay, buffering: autoplay });
@@ -634,6 +637,25 @@ export function refreshVolume() {
   applyVolume(volumeFor(s.position, s.duration));
 }
 
+const LOCK_OPTIONS = { showNextTrack: true, showPreviousTrack: true };
+
+/**
+ * Se llama después de agregar canciones a la playlist nativa y ANTES de saltar a una de ellas.
+ * expo-audio 58 no le avisa a la notificación cuando la cola crece; si luego suena una canción que
+ * ella no conoce, Android cierra la app ("Invalid PlayerInfo update"). Volver a activarla crea la
+ * sesión de nuevo, con la cola al día.
+ */
+function growSession() {
+  if (!pl || !lockScreenOn || Platform.OS === 'web') return;
+  const size = usePlayer.getState().queue.length;
+  const t = currentTrack();
+  if (!t || size <= sessionSize) return;
+  try {
+    pl.setActiveForLockScreen(true, metadata(t), LOCK_OPTIONS);
+    sessionSize = size;
+  } catch {}
+}
+
 function updateLockScreen() {
   const t = currentTrack();
   if (!pl || !t || Platform.OS === 'web') return;
@@ -641,8 +663,9 @@ function updateLockScreen() {
   try {
     if (wanted) {
       if (!lockScreenOn) {
-        pl.setActiveForLockScreen(true, metadata(t), { showNextTrack: true, showPreviousTrack: true });
+        pl.setActiveForLockScreen(true, metadata(t), LOCK_OPTIONS);
         lockScreenOn = true;
+        sessionSize = usePlayer.getState().queue.length;
       } else {
         pl.updateLockScreenMetadata(metadata(t));
       }
@@ -693,6 +716,8 @@ export function playTracks(tracks: Track[], startIndex = 0, opts: { shuffle?: bo
   quiet();
   pl.clear();
   for (const id of order) pl.add(source(getTrack(id)!));
+  growSession();
+  quiet(); // cargar una lista larga puede tardar más que el primer silencio
   pl.skipTo(index);
   pl.play();
   onTrackStarted();
@@ -879,6 +904,8 @@ function applyShuffle() {
     for (const id of order.slice(index + 1)) pl.add(source(getTrack(id)!));
   }
   s.set({ queue: order, index });
+  growSession();
+  quiet();
 }
 
 export function playNext(trackId: string) {
@@ -895,18 +922,22 @@ export function playNext(trackId: string) {
   const queue = [...s.queue];
   queue.splice(s.index + 1, 0, trackId);
   s.set({ queue, baseQueue: s.baseQueue.includes(trackId) ? s.baseQueue : [...s.baseQueue, trackId] });
+  growSession();
 }
 
-export function addToQueue(trackId: string) {
-  const t = getTrack(trackId);
+/** Agrega una o varias canciones al final de la cola. */
+export function addToQueue(...trackIds: string[]) {
+  const tracks = trackIds.map(getTrack).filter(Boolean) as Track[];
   const s = usePlayer.getState();
-  if (!t || !pl) return;
+  if (!tracks.length || !pl) return;
   if (s.index < 0) {
-    playTracks([t]);
+    playTracks(tracks, 0, { shuffle: false });
     return;
   }
-  pl.add(source(t));
-  s.set({ queue: [...s.queue, trackId], baseQueue: [...s.baseQueue, trackId] });
+  for (const t of tracks) pl.add(source(t));
+  const ids = tracks.map((t) => t.id);
+  s.set({ queue: [...s.queue, ...ids], baseQueue: [...s.baseQueue, ...ids] });
+  growSession();
 }
 
 export function removeFromQueue(index: number) {

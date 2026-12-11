@@ -8,6 +8,7 @@ import { buildSlotMix } from './discover';
 import { shuffleArray } from './format';
 import { addToQueue, type MixCue, playTracks, refreshVolume, setDuck, setMixPlan, setPlayerHooks, useMix } from './player';
 import { daySlot, getTrack, useLibrary, usePlayer, useUser } from './store';
+import { showToast } from './toast';
 import { UNKNOWN, type Track } from './types';
 
 /**
@@ -227,6 +228,12 @@ function lineFor(t: Track, reason: Reason | undefined): string {
   return lead + pick(by[reason ?? 'random']) + extra;
 }
 
+/** Cuando eliges tú la canción con el DJ encendido. */
+function pickedLine(t: Track): string {
+  const s = songRef(t);
+  return pick([`¡Buena elección! Suena ${s} 🙌`, `A pedido tuyo: ${s} 🎧`, `¡Esa me gusta! Vamos con ${s}`, `Tú mandas: ${s} 🎚️`]);
+}
+
 function introFor(vibe: DjVibe): string {
   const name = useUser.getState().settings.userName.trim();
   const hi = name ? `¡Qué más, ${name}!` : '¡Qué más, parce!';
@@ -245,7 +252,8 @@ function introFor(vibe: DjVibe): string {
  */
 
 const NATIVE_VOICE = !!SonoraEq?.speak;
-const HAS_VOICE = Platform.OS === 'web' || NATIVE_VOICE || !!requireOptionalNativeModule('ExpoSpeech');
+const HAS_EXPO_VOICE = Platform.OS === 'web' || !!requireOptionalNativeModule('ExpoSpeech');
+const HAS_VOICE = NATIVE_VOICE || HAS_EXPO_VOICE;
 /** El teléfono puede hablar (en APKs viejos el DJ solo escribe). */
 export const DJ_VOICE = HAS_VOICE;
 /** Cuánto baja la música mientras habla. */
@@ -262,61 +270,113 @@ function forVoice(text: string) {
 }
 
 let utterSeq = 0;
-let currentUtter = '';
-/** Vigilante: si el teléfono nunca avisa que terminó de hablar, la música vuelve a su volumen. */
+/** La frase que está diciendo (o por decir). */
+let utter: { id: string; text: string; tries: number; started: boolean } | null = null;
+/** Frase que se dirá en un rato (falló, o acaba de decir otra). */
+let retry: { text: string; tries: number; at: number } | null = null;
+/** Vigilante: si el teléfono nunca avisa que empezó o terminó de hablar, la música vuelve a su volumen. */
 let speakingUntil = 0;
+let lastVoiceAt = 0;
+let toldNoVoice = false;
+
+const MAX_TRIES = 3;
+/** Espera antes de repetir una frase que falló (la primera vez, Google puede estar descargando la voz). */
+const RETRY_MS = 5000;
+/** Si en este tiempo no ha empezado a hablar, algo falló. */
+const START_MS = 12000;
 
 function endSpeech(id?: string) {
-  if (id && id !== currentUtter) return;
-  currentUtter = '';
+  if (id && id !== utter?.id) return;
+  utter = null;
   speakingUntil = 0;
   if (useDj.getState().speaking) useDj.setState({ speaking: false });
   setDuck(1);
   refreshVolume();
 }
 
+function speechStarted(id: string) {
+  if (id !== utter?.id) return;
+  utter.started = true;
+  toldNoVoice = false;
+  speakingUntil = Date.now() + 5000 + utter.text.length * 110;
+}
+
+/** La frase no sonó: se repite un rato después y, si sigue fallando, se avisa una vez. */
+function speechFailed(id: string) {
+  if (!utter || id !== utter.id) return;
+  const { text, tries } = utter;
+  endSpeech(id);
+  if (tries < MAX_TRIES) {
+    retry = { text, tries: tries + 1, at: Date.now() + RETRY_MS * tries };
+  } else if (!toldNoVoice) {
+    toldNoVoice = true;
+    showToast('La voz del DJ no respondió. Conéctate a internet un momento para que tu teléfono la descargue', 'error');
+  }
+}
+
 if (NATIVE_VOICE) {
   try {
     SonoraEq!.addListener!('onSpeech', (e) => {
-      if (e.state !== 'start') endSpeech(e.id);
+      if (e.state === 'start') speechStarted(e.id);
+      else if (e.state === 'error') speechFailed(e.id);
+      else endSpeech(e.id);
     });
   } catch {}
 }
 
-async function speak(text: string) {
+/** Cada segundo mientras suena música. */
+function voiceTick() {
+  const now = Date.now();
+  if (speakingUntil && now > speakingUntil) {
+    if (utter && !utter.started) speechFailed(utter.id);
+    else endSpeech();
+  }
+  if (retry && now >= retry.at) {
+    const r = retry;
+    retry = null;
+    if (useDj.getState().active) speak(r.text, r.tries);
+  }
+}
+
+async function speak(text: string, tries = 1) {
+  retry = null;
   if (!HAS_VOICE || !useDj.getState().voice) return;
   const clean = forVoice(text);
   if (!clean) return;
   const id = `dj${++utterSeq}`;
-  currentUtter = id;
-  speakingUntil = Date.now() + 5000 + clean.length * 110;
+  utter = { id, text: clean, tries, started: false };
+  lastVoiceAt = Date.now();
+  speakingUntil = lastVoiceAt + START_MS;
   useDj.setState({ speaking: true });
   setDuck(DUCK); // baja la música mientras habla, como en la radio
   refreshVolume();
   try {
-    if (NATIVE_VOICE) {
+    // En el último intento se prueba con la otra voz, por si la propia quedó pegada
+    if (NATIVE_VOICE && (tries < MAX_TRIES || !HAS_EXPO_VOICE)) {
       const ok = await SonoraEq!.speak!(id, clean, 1.02, 1.05);
-      if (!ok) endSpeech(id);
+      if (!ok) speechFailed(id);
       return;
     }
     const Speech = await import('expo-speech');
     await Speech.stop();
-    if (currentUtter !== id) return;
+    if (utter?.id !== id) return;
     Speech.speak(clean, {
       language: 'es',
       rate: 1.02,
       pitch: 1.05,
+      onStart: () => speechStarted(id),
       onDone: () => endSpeech(id),
       onStopped: () => endSpeech(id),
-      onError: () => endSpeech(id),
+      onError: () => speechFailed(id),
     });
   } catch {
-    endSpeech(id);
+    speechFailed(id);
   }
 }
 
 async function hush() {
-  currentUtter = '';
+  retry = null;
+  utter = null;
   if (HAS_VOICE) {
     try {
       if (NATIVE_VOICE) await SonoraEq!.stopSpeaking?.();
@@ -326,15 +386,25 @@ async function hush() {
   endSpeech();
 }
 
+/** Al pasar canciones muy rápido no interrumpe cada frase: dice la de la canción en que te quedes. */
+const GAP_MS = 8000;
+
 function say(text: string, withVoice: boolean) {
   useDj.setState((s) => ({ line: text, lineId: s.lineId + 1 }));
-  if (withVoice) speak(text);
+  retry = null;
+  if (!withVoice) return;
+  const free = lastVoiceAt + GAP_MS;
+  if (Date.now() >= free) speak(text);
+  else retry = { text, tries: 1, at: free };
 }
 
 /* ───────── Sesión ───────── */
 
 let tracksSinceVoice = 0;
 let skipNextLine = false;
+/** Elegiste una canción tú mismo con el DJ encendido. */
+let picked = false;
+let toldStay = false;
 
 /** Arranca (o cambia de vibra) la sesión del DJ. */
 export function startDj(vibe: DjVibe = useDj.getState().vibe) {
@@ -344,9 +414,11 @@ export function startDj(vibe: DjVibe = useDj.getState().vibe) {
   useDj.setState({ active: true, vibe, reasons });
   setMixPlan(planFor);
   skipNextLine = true; // la primera canción la presenta el saludo
+  picked = false;
   tracksSinceVoice = 0;
   playTracks(tracks, 0, { shuffle: false, source: 'dj' });
   const first = tracks[0];
+  lastVoiceAt = 0; // el saludo suena siempre
   say(`${introFor(vibe)} Empezamos con ${songRef(first)}.`, true);
 }
 
@@ -375,23 +447,32 @@ export function setDjVoice(on: boolean) {
 
 setPlayerHooks({
   onTick: () => {
-    if (speakingUntil && Date.now() > speakingUntil) endSpeech();
+    voiceTick();
   },
   onQueueReplaced: (source) => {
-    // Si pones otra cosa, el DJ se despide
-    if (source !== 'dj') stopDj();
+    // Si pones otra canción o lista, el DJ se queda: la mezcla y la comenta
+    picked = source !== 'dj' && useDj.getState().active;
+    if (picked && !toldStay) {
+      toldStay = true;
+      showToast('El DJ sigue en la cabina 🎧 Apágalo desde el reproductor');
+    }
   },
   onTrackStarted: (id) => {
     const dj = useDj.getState();
     if (!dj.active) return;
     const t = getTrack(id);
     if (!t) return;
-    if (skipNextLine) {
+    if (picked) {
+      picked = false;
+      skipNextLine = false;
+      tracksSinceVoice = 0;
+      say(pickedLine(t), true);
+    } else if (skipNextLine) {
       skipNextLine = false;
     } else {
       tracksSinceVoice++;
-      // Habla en voz alta cada dos canciones (cada tres en la mezcla rápida); en las demás solo escribe
-      const talk = tracksSinceVoice >= (dj.style === 'rapida' ? 3 : 2);
+      // Habla en cada canción (cada dos en la mezcla rápida, que cambia muy seguido)
+      const talk = tracksSinceVoice >= (dj.style === 'rapida' ? 2 : 1);
       if (talk) tracksSinceVoice = 0;
       say(lineFor(t, dj.reasons[id]), talk);
     }
@@ -403,7 +484,7 @@ setPlayerHooks({
       const recent = p.queue.slice(-Math.min(60, Math.floor(all.length * 0.6)));
       const { tracks, reasons } = buildSet(dj.vibe, all, new Set(recent), 12);
       useDj.setState((s) => ({ reasons: { ...s.reasons, ...reasons } }));
-      for (const x of tracks) addToQueue(x.id);
+      addToQueue(...tracks.map((x) => x.id));
     }
   },
 });

@@ -143,12 +143,17 @@ export function DjBubble({ top }: { top: number }) {
   const current = VIBES.find((v) => v.id === vibe)!;
   return (
     <View pointerEvents="box-none" style={[styles.bubbleWrap, { top }]}>
-      <Pressable onPress={nextVibe} style={styles.badge} accessibilityLabel="Cambiar la vibra del DJ">
-        <Text style={styles.badgeTxt}>
-          {speaking ? '🔊' : mixing ? '🎚️' : '🎧'} DJ Melo Caramelo · {mixing ? 'mezclando…' : `${current.emoji} ${current.name}`}
-        </Text>
-        <Ionicons name="swap-horizontal" size={14} color="#fff" />
-      </Pressable>
+      <View style={styles.badgeRow}>
+        <Pressable onPress={nextVibe} style={styles.badge} accessibilityLabel="Cambiar la vibra del DJ">
+          <Text style={styles.badgeTxt}>
+            {speaking ? '🔊' : mixing ? '🎚️' : '🎧'} DJ Melo Caramelo · {mixing ? 'mezclando…' : `${current.emoji} ${current.name}`}
+          </Text>
+          <Ionicons name="swap-horizontal" size={14} color="#fff" />
+        </Pressable>
+        <Pressable onPress={stopDj} style={styles.badgeOff} hitSlop={10} accessibilityRole="button" accessibilityLabel="Apagar el DJ">
+          <Ionicons name="power" size={15} color="#fff" />
+        </Pressable>
+      </View>
       {line ? (
         <Animated.View
           pointerEvents="none"
@@ -228,6 +233,15 @@ const styles = themed(() => ({
     paddingVertical: 6,
     borderRadius: 14,
     backgroundColor: 'rgba(166,60,240,0.85)',
+  },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  badgeOff: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
   },
   badgeTxt: { color: '#fff', fontSize: 12, fontWeight: '800' },
   bubble: {
