@@ -37,3 +37,37 @@ export type TrackEdit = {
   artwork?: string;
   orig: { title: string; artist: string; album: string; artwork?: string };
 };
+
+/* ───────── Listas inteligentes con reglas ───────── */
+
+export type RuleField =
+  | 'artist'
+  | 'album'
+  | 'genre'
+  | 'folder'
+  | 'title'
+  | 'favorite'
+  | 'plays'
+  | 'lastPlayed'
+  | 'added'
+  | 'duration'
+  | 'icon';
+
+export type RuleOp = 'is' | 'not' | 'contains' | 'notContains' | 'yes' | 'no' | 'gte' | 'lte' | 'within' | 'olderThan';
+
+export type Rule = { field: RuleField; op: RuleOp; value: string };
+
+export type SmartSort = 'plays' | 'recent' | 'added' | 'title' | 'artist' | 'random';
+
+export type SmartList = {
+  id: string;
+  name: string;
+  emoji: string;
+  /** 'all': cumple todas las reglas; 'any': cumple al menos una. */
+  match: 'all' | 'any';
+  rules: Rule[];
+  sort: SmartSort;
+  /** Máximo de canciones (0 = sin límite). */
+  limit: number;
+  createdAt: number;
+};

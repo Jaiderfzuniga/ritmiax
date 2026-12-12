@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { DEFAULT_ACCENT, DEFAULT_WALLPAPER } from './themes';
-import type { Playlist, RepeatMode, Track, TrackEdit } from './types';
+import type { Playlist, RepeatMode, SmartList, Track, TrackEdit } from './types';
 
 const storage = createJSONStorage(() => AsyncStorage);
 
@@ -84,6 +84,12 @@ type UserState = {
   transitions: Record<string, Record<string, number>>;
   /** Reproducciones por momento del día: [madrugada, mañana, tarde, noche]. */
   hours: Record<string, number[]>;
+  /** Cuándo sonó cada canción por última vez (ms). */
+  lastPlayed: Record<string, number>;
+  /** 'YYYY' → reproducciones por hora del día (24 casillas). */
+  clock: Record<string, number[]>;
+  /** Listas que se arman solas con reglas del usuario. */
+  smartLists: SmartList[];
 
   toggleFavorite: (id: string) => void;
   createPlaylist: (name: string, trackIds?: string[]) => string;
@@ -97,6 +103,8 @@ type UserState = {
   setTrackIcon: (id: string, icon: string | null) => void;
   setEdit: (id: string, edit: TrackEdit | null) => void;
   forgetTrack: (id: string) => void;
+  saveSmartList: (list: SmartList) => void;
+  deleteSmartList: (id: string) => void;
 };
 
 /** Momento del día: 0 madrugada (0–5 h), 1 mañana (5–12 h), 2 tarde (12–19 h), 3 noche (19–24 h). */
@@ -133,6 +141,9 @@ export const useUser = create<UserState>()(
       edits: {},
       transitions: {},
       hours: {},
+      lastPlayed: {},
+      clock: {},
+      smartLists: [],
       theme: { accent: DEFAULT_ACCENT, wallpaper: DEFAULT_WALLPAPER, blur: 18, dim: 0.45, mode: 'dark', playerStyle: 'vinyl', motion: 'none' },
 
       toggleFavorite: (id) =>
@@ -179,7 +190,13 @@ export const useUser = create<UserState>()(
         const hours = { ...s.hours, [trackId]: h };
         const month = { ...(s.monthly[key] ?? {}) };
         month[trackId] = (month[trackId] ?? 0) + 1;
+        const now = new Date();
+        const year = String(now.getFullYear());
+        const clock = [...(s.clock[year] ?? new Array(24).fill(0))];
+        clock[now.getHours()]++;
         set({
+          lastPlayed: { ...s.lastPlayed, [trackId]: now.getTime() },
+          clock: { ...s.clock, [year]: clock },
           recent: [trackId, ...s.recent.filter((r) => r !== trackId)].slice(0, 99),
           playCounts: { ...s.playCounts, [trackId]: (s.playCounts[trackId] ?? 0) + 1 },
           monthly: { ...s.monthly, [key]: month },
@@ -213,7 +230,10 @@ export const useUser = create<UserState>()(
           delete playCounts[id];
           const edits = { ...s.edits };
           delete edits[id];
+          const lastPlayed = { ...s.lastPlayed };
+          delete lastPlayed[id];
           return {
+            lastPlayed,
             favorites: s.favorites.filter((f) => f !== id),
             recent: s.recent.filter((r) => r !== id),
             playlists: s.playlists.map((p) => (p.trackIds.includes(id) ? { ...p, trackIds: p.trackIds.filter((t) => t !== id) } : p)),
@@ -222,6 +242,13 @@ export const useUser = create<UserState>()(
             edits,
           };
         }),
+      saveSmartList: (list) =>
+        set((s) => ({
+          smartLists: s.smartLists.some((l) => l.id === list.id)
+            ? s.smartLists.map((l) => (l.id === list.id ? list : l))
+            : [...s.smartLists, list],
+        })),
+      deleteSmartList: (id) => set((s) => ({ smartLists: s.smartLists.filter((l) => l.id !== id) })),
     }),
     {
       name: 'user-v1',
@@ -239,6 +266,9 @@ export const useUser = create<UserState>()(
           edits: p.edits ?? {},
           transitions: p.transitions ?? {},
           hours: p.hours ?? {},
+          lastPlayed: p.lastPlayed ?? {},
+          clock: p.clock ?? {},
+          smartLists: p.smartLists ?? [],
         };
       },
     },

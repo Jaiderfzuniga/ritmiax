@@ -8,6 +8,8 @@ import { Group, SMART, SmartId, useGroups, useMonthTop, useSmartLists } from '..
 import { plural } from '../lib/format';
 import { playTracks, shufflePlay } from '../lib/player';
 import { useLibrary, useUser, useVisibleTracks } from '../lib/store';
+import { bigNumber, useYearStats } from '../lib/yearStats';
+import { useRuleCounts } from '../lib/rules';
 import { CollectionKind, Track, UNKNOWN } from '../lib/types';
 import { Artwork } from './Artwork';
 import { MINI_HEIGHT } from './MiniPlayer';
@@ -145,6 +147,8 @@ export function ForYouTab({ onScan }: { onScan: () => void }) {
         </Pressable>
       ) : null}
 
+      <YearBanner />
+
       <SectionTitle
         right={
           <View style={[styles.badge, { backgroundColor: '#ff2d55' }]}>
@@ -219,6 +223,30 @@ export function ForYouTab({ onScan }: { onScan: () => void }) {
   );
 }
 
+/** Tarjeta que abre el resumen del año (tipo historias). */
+function YearBanner() {
+  const y = useYearStats();
+  if (y.plays < 3) return null;
+  const song = y.topTracks[0]?.track;
+  return (
+    <Pressable onPress={() => router.push('/year')} style={styles.yearWrap} accessibilityLabel={`Ver tu resumen de ${y.year}`}>
+      <LinearGradient colors={['#ff3d77', '#7b2ff7', '#1e5fd6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.year}>
+        <Text style={styles.yearBig}>{y.year}</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.yearKicker}>TU AÑO EN MÚSICA 🎁</Text>
+          <Text style={styles.yearTitle}>Mira tu resumen de {y.year}</Text>
+          <Text style={styles.yearSub} numberOfLines={1}>
+            {bigNumber(y.minutes)} minutos{song ? ` · ${song.title}` : ''}
+          </Text>
+        </View>
+        <View style={styles.yearGo}>
+          <Ionicons name="play" size={20} color="#111" style={{ marginLeft: 2 }} />
+        </View>
+      </LinearGradient>
+    </Pressable>
+  );
+}
+
 /* ───────────── Canciones ───────────── */
 
 const SORTS = [
@@ -268,6 +296,27 @@ export function PlaylistsTab() {
   const createPlaylist = useUser((s) => s.createPlaylist);
   const renamePlaylist = useUser((s) => s.renamePlaylist);
   const deletePlaylist = useUser((s) => s.deletePlaylist);
+  const smartLists = useUser((s) => s.smartLists);
+  const deleteSmartList = useUser((s) => s.deleteSmartList);
+  const ruleCounts = useRuleCounts();
+
+  const editSmart = (id: string) => router.push({ pathname: '/smart/[id]', params: { id } });
+  const manageSmart = (id: string, name: string) => {
+    if (Platform.OS === 'web') return editSmart(id);
+    Alert.alert(name, undefined, [
+      { text: 'Editar reglas', onPress: () => editSmart(id) },
+      {
+        text: 'Eliminar',
+        style: 'destructive',
+        onPress: () =>
+          Alert.alert('¿Eliminar la lista?', `"${name}" se borrará. Las canciones seguirán en tu teléfono.`, [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Eliminar', style: 'destructive', onPress: () => deleteSmartList(id) },
+          ]),
+      },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
+  };
 
   const newList = () => openPrompt({ title: 'Nueva lista', confirm: 'Crear', onSubmit: (n) => createPlaylist(n) });
   const manage = (id: string, name: string) => {
@@ -296,7 +345,7 @@ export function PlaylistsTab() {
   return (
     <ScrollView contentContainerStyle={BOTTOM}>
       <CountHeader
-        text={plural(playlists.length + 4, 'Lista de reproducción', 'Listas de reproducción')}
+        text={plural(playlists.length + smartLists.length + 4, 'Lista de reproducción', 'Listas de reproducción')}
         right={<IconButton name="add" size={30} onPress={newList} label="Nueva lista" />}
       />
       {(Object.keys(SMART) as SmartId[]).map((id) => (
@@ -312,6 +361,25 @@ export function PlaylistsTab() {
           }
         />
       ))}
+      <Text style={styles.subhead}>Listas inteligentes ({smartLists.length})</Text>
+      {smartLists.length === 0 ? (
+        <Text style={styles.smartHint}>Pon reglas como «favoritas de un artista que no escucho hace un mes» y la lista se arma y se actualiza sola.</Text>
+      ) : null}
+      {smartLists.map((l) => (
+        <ListRow
+          key={l.id}
+          onPress={() => openCollection('smart', `rule:${l.id}`)}
+          onMore={() => manageSmart(l.id, l.name)}
+          title={l.name}
+          sub={`${plural(ruleCounts[l.id] ?? 0, 'canción', 'canciones')} · se actualiza sola`}
+          art={
+            <LinearGradient colors={['#7b2ff7', '#ff3d77']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.smartIcon}>
+              <Text style={{ fontSize: 30 }}>{l.emoji}</Text>
+            </LinearGradient>
+          }
+        />
+      ))}
+      <PillButton icon="sparkles-outline" label="Crear lista inteligente" onPress={() => router.push({ pathname: '/smart/[id]', params: { id: 'new' } })} />
       <Text style={styles.subhead}>Mis listas de reproducción ({playlists.length})</Text>
       {playlists.length === 0 ? (
         <PillButton icon="add" label="Crear una lista" onPress={newList} />
@@ -479,6 +547,14 @@ const styles = themed(() => ({
   sortTxt: { color: C.text, fontSize: 14 },
   badge: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 3, marginRight: 'auto', marginLeft: 10 },
   badgeTxt: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  smartHint: { color: C.sub, fontSize: 14, lineHeight: 20, paddingHorizontal: 18, paddingTop: 4, paddingBottom: 2 },
+  yearWrap: { marginHorizontal: 16, marginTop: 18, borderRadius: 22, overflow: 'hidden' },
+  year: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 18, minHeight: 104 },
+  yearBig: { position: 'absolute', right: 60, top: -8, fontSize: 84, fontWeight: '900', color: 'rgba(255,255,255,0.12)' },
+  yearKicker: { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '800', letterSpacing: 1.5 },
+  yearTitle: { color: '#fff', fontSize: 21, fontWeight: '900', marginTop: 4 },
+  yearSub: { color: 'rgba(255,255,255,0.85)', fontSize: 14, marginTop: 4 },
+  yearGo: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   summary: { marginHorizontal: 16, borderRadius: 24, overflow: 'hidden', backgroundColor: C.light ? '#ece4fb' : '#4a2393' },
   summaryHead: { height: 108, paddingHorizontal: 22, justifyContent: 'center' },
   summaryYear: { position: 'absolute', left: 18, top: 6, fontSize: 64, fontWeight: '900', color: 'rgba(255,255,255,0.08)' },

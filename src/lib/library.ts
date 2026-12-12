@@ -1,6 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { Platform } from 'react-native';
+import { logError } from './errorLog';
 import { guessFromFilename } from './format';
 import { id3TagSize, parseId3 } from './id3';
 import { applyEdits, polishTrack } from './edits';
@@ -82,6 +83,7 @@ export async function scanLibrary(onProgress?: (done: number, total: number) => 
     lib.setTracks(applyEdits(tracks.map(polishTrack)));
     return { ok: true, count: tracks.length };
   } catch (e) {
+    logError('error', 'Falló el escaneo de música', (e as Error)?.stack ?? String(e));
     return { ok: false, reason: 'error', message: String(e) };
   } finally {
     useLibrary.getState().setScanning(false);

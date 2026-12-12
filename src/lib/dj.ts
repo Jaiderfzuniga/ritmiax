@@ -6,8 +6,9 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { SonoraEq } from '../../modules/sonora-eq';
 import { buildSlotMix } from './discover';
 import { shuffleArray } from './format';
-import { addToQueue, type MixCue, playTracks, refreshVolume, setDuck, setMixPlan, setPlayerHooks, useMix } from './player';
+import { addToQueue, type MixCue, playNext, playTracks, refreshVolume, setDuck, setMixPlan, setPlayerHooks, useMix } from './player';
 import { daySlot, getTrack, useLibrary, usePlayer, useUser } from './store';
+import { logError } from './errorLog';
 import { showToast } from './toast';
 import { UNKNOWN, type Track } from './types';
 
@@ -234,6 +235,17 @@ function pickedLine(t: Track): string {
   return pick([`¡Buena elección! Suena ${s} 🙌`, `A pedido tuyo: ${s} 🎧`, `¡Esa me gusta! Vamos con ${s}`, `Tú mandas: ${s} 🎚️`]);
 }
 
+/** Cuando le pides una canción al DJ. */
+function requestLine(t: Track): string {
+  const s = songRef(t);
+  return pick([
+    `¡Me pidieron esta! ${s} 🎤`,
+    `Llegó un pedido a la cabina: ${s} 📩`,
+    `Esta va por pedido especial: ${s} 🙌`,
+    `¡Pedido cumplido! Suena ${s} 🎧`,
+  ]);
+}
+
 function introFor(vibe: DjVibe): string {
   const name = useUser.getState().settings.userName.trim();
   const hi = name ? `¡Qué más, ${name}!` : '¡Qué más, parce!';
@@ -309,6 +321,7 @@ function speechFailed(id: string) {
   if (tries < MAX_TRIES) {
     retry = { text, tries: tries + 1, at: Date.now() + RETRY_MS * tries };
   } else if (!toldNoVoice) {
+    logError('warn', 'La voz del DJ no respondió', `Falló ${MAX_TRIES} veces. Frase: ${text.slice(0, 120)}`);
     toldNoVoice = true;
     showToast('La voz del DJ no respondió. Conéctate a internet un momento para que tu teléfono la descargue', 'error');
   }
@@ -406,11 +419,18 @@ let skipNextLine = false;
 let picked = false;
 let toldStay = false;
 
-/** Arranca (o cambia de vibra) la sesión del DJ. */
-export function startDj(vibe: DjVibe = useDj.getState().vibe) {
+/** Canciones que le pidieron al DJ y todavía no han sonado. */
+const requests = new Set<string>();
+
+/** Arranca (o cambia de vibra) la sesión del DJ. Con `firstId` empieza por esa canción (un pedido). */
+export function startDj(vibe: DjVibe = useDj.getState().vibe, firstId?: string) {
   const all = library();
   if (!all.length) return;
-  const { tracks, reasons } = buildSet(vibe, all, new Set());
+  const asked = firstId ? getTrack(firstId) : undefined;
+  const set = buildSet(vibe, all, new Set(asked ? [asked.id] : []));
+  const tracks = asked ? [asked, ...set.tracks] : set.tracks;
+  const reasons = set.reasons;
+  requests.clear();
   useDj.setState({ active: true, vibe, reasons });
   setMixPlan(planFor);
   skipNextLine = true; // la primera canción la presenta el saludo
@@ -419,7 +439,30 @@ export function startDj(vibe: DjVibe = useDj.getState().vibe) {
   playTracks(tracks, 0, { shuffle: false, source: 'dj' });
   const first = tracks[0];
   lastVoiceAt = 0; // el saludo suena siempre
-  say(`${introFor(vibe)} Empezamos con ${songRef(first)}.`, true);
+  say(asked ? `${introFor(vibe)} Y arrancamos con un pedido: ${songRef(first)} 🎤` : `${introFor(vibe)} Empezamos con ${songRef(first)}.`, true);
+}
+
+/**
+ * Pídesela al DJ: la pone justo después de la que suena y la anuncia cuando entra.
+ * Si el DJ está apagado, lo enciende y arranca con esa canción.
+ */
+export function requestSong(trackId: string) {
+  const t = getTrack(trackId);
+  if (!t) return;
+  const dj = useDj.getState();
+  if (!dj.active) {
+    startDj(dj.vibe, trackId);
+    showToast('El DJ entra a la cabina con tu pedido 🎤');
+    return;
+  }
+  const p = usePlayer.getState();
+  if (p.queue[p.index] === trackId) {
+    showToast('¡Esa ya está sonando! 🎶');
+    return;
+  }
+  requests.add(trackId);
+  playNext(trackId);
+  showToast(`Pedido recibido 🎤 «${t.title}» suena después de esta`);
 }
 
 /** Pasa a la siguiente vibra de la lista. */
@@ -431,6 +474,7 @@ export function nextVibe() {
 export function stopDj() {
   if (!useDj.getState().active) return;
   useDj.setState({ active: false, line: null });
+  requests.clear();
   setMixPlan(null);
   hush();
 }
@@ -462,7 +506,13 @@ setPlayerHooks({
     if (!dj.active) return;
     const t = getTrack(id);
     if (!t) return;
-    if (picked) {
+    if (requests.has(id)) {
+      requests.delete(id);
+      picked = false;
+      skipNextLine = false;
+      tracksSinceVoice = 0;
+      say(requestLine(t), true);
+    } else if (picked) {
       picked = false;
       skipNextLine = false;
       tracksSinceVoice = 0;

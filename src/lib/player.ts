@@ -3,6 +3,7 @@ import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 import { shuffleArray } from './format';
 import { getTrack, usePlayer, useUser } from './store';
+import { logError } from './errorLog';
 import { showToast } from './toast';
 import { startWidgetSync } from '../widgets/sync';
 import { attachEq, retryEq, shareEq } from './eq';
@@ -659,6 +660,7 @@ function onPlaybackError(message?: string) {
   const p = usePlayer.getState();
   const failed = currentTrack();
   console.warn('[Ritmiax] error de reproducción:', failed?.filename, message);
+  logError('error', `No se pudo reproducir «${failed?.filename ?? 'una canción'}»`, message);
 
   const nextIndex = p.index + 1;
   const hasNext = nextIndex < p.queue.length || (p.repeat === 'all' && p.queue.length > 1);

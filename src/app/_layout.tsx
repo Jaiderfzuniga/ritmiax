@@ -5,20 +5,47 @@ import {
   Stack,
   ThemeProvider,
   usePathname,
+  type ErrorBoundaryProps,
 } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { Animated, Easing, View } from "react-native";
+import { Animated, Easing, Pressable, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Background } from "../components/Background";
 import { Intro } from "../components/Intro";
 import { GlobalSheets } from "../components/Sheets";
 import { Toast } from "../components/Toast";
 import { applyPalette, C, PALETTES, useEffectiveMode } from "../components/ui";
+import { initErrorLog, logError, shareErrorLog } from "../lib/errorLog";
 import { initPlayer } from "../lib/player";
 import { checkForUpdates } from "../lib/updates";
 import { askName } from "../lib/greeting";
 import { useLibrary, usePlayer, useUser } from "../lib/store";
+
+// Lo primero: empezar a anotar errores (antes de que algo pueda fallar)
+initErrorLog();
+
+/** Si una pantalla falla al dibujarse, en vez de cerrarse la app muestra esto. */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  useEffect(() => {
+    logError("crash", `Una pantalla falló: ${error?.message ?? error}`, error?.stack);
+  }, [error]);
+  return (
+    <View style={{ flex: 1, backgroundColor: "#05060c", alignItems: "center", justifyContent: "center", padding: 28, gap: 12 }}>
+      <Text style={{ fontSize: 54 }}>😵‍💫</Text>
+      <Text style={{ color: "#fff", fontSize: 24, fontWeight: "800", textAlign: "center" }}>Algo falló en esta pantalla</Text>
+      <Text style={{ color: "rgba(255,255,255,0.65)", fontSize: 16, textAlign: "center", lineHeight: 22 }}>
+        Ya quedó anotado en el registro de errores. Intenta de nuevo; si se repite, comparte el registro.
+      </Text>
+      <Pressable onPress={retry} style={{ backgroundColor: "#fff", borderRadius: 24, paddingHorizontal: 26, paddingVertical: 13, marginTop: 10 }}>
+        <Text style={{ color: "#111", fontSize: 17, fontWeight: "800" }}>Reintentar</Text>
+      </Pressable>
+      <Pressable onPress={shareErrorLog} style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
+        <Text style={{ color: "#fff", fontSize: 16, fontWeight: "700" }}>Compartir el registro</Text>
+      </Pressable>
+    </View>
+  );
+}
 
 function useHydrated() {
   const [ok, setOk] = useState(
@@ -162,6 +189,8 @@ export default function RootLayout() {
               <Stack.Screen name="welcome" options={{ animation: "fade" }} />
             <Stack.Screen name="share/[id]" options={{ animation: "slide_from_bottom" }} />
             <Stack.Screen name="karaoke" options={{ animation: "fade" }} />
+            <Stack.Screen name="year" options={{ animation: "fade" }} />
+            <Stack.Screen name="car" options={{ animation: "fade" }} />
             </Stack>
           </ThemeProvider>
         ) : null}

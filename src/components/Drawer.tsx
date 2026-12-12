@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Animated, Dimensions, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Dimensions, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMonthTop } from '../lib/collections';
 import { openSleepTimer } from './Sheets';
@@ -32,6 +32,8 @@ export function Drawer({ open, onClose, onScan, onGoTab }: { open: boolean; onCl
       { icon: 'library-outline', label: 'Biblioteca', onPress: go(() => onGoTab(1)) },
       { icon: 'albums-outline', label: 'Mis listas', onPress: go(() => onGoTab(2)) },
       { icon: 'search-outline', label: 'Buscar', onPress: go(() => router.push('/search')) },
+      { icon: 'gift-outline', label: 'Resumen del año', onPress: go(() => router.push('/year')) },
+      { icon: 'car-sport-outline', label: 'Modo carro', onPress: go(() => router.push('/car')) },
       { icon: 'alarm-outline', label: 'Temporizador de apagado', onPress: go(openSleepTimer) },
     ],
     [
@@ -66,6 +68,7 @@ export function Drawer({ open, onClose, onScan, onGoTab }: { open: boolean; onCl
           </LinearGradient>
         </Pressable>
 
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}>
         {groups.map((g, gi) => (
           <View key={gi} style={[styles.group, gi > 0 && styles.groupLine]}>
             {g.map((it) => (
@@ -76,6 +79,7 @@ export function Drawer({ open, onClose, onScan, onGoTab }: { open: boolean; onCl
             ))}
           </View>
         ))}
+        </ScrollView>
       </Animated.View>
     </Modal>
   );

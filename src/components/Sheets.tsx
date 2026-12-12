@@ -27,6 +27,7 @@ import {
   useSleep,
 } from "../lib/sleep";
 import { startRadio } from "../lib/discover";
+import { requestSong } from "../lib/dj";
 import { getTrack, useLibrary, usePlayer, useUser } from "../lib/store";
 import { UNKNOWN } from "../lib/types";
 import { Artwork } from "./Artwork";
@@ -180,6 +181,11 @@ function TrackMenuSheet() {
           icon="share-social-outline"
           label="Compartir como tarjeta"
           onPress={run(() => router.push({ pathname: "/share/[id]", params: { id: track.id } }))}
+        />
+        <SheetItem
+          icon="mic-outline"
+          label="Pídesela al DJ"
+          onPress={run(() => requestSong(track.id))}
         />
         <SheetItem
           icon="play-forward-outline"

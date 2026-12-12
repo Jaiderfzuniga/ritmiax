@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { applyEdits } from './edits';
 import { useLibrary, useUser } from './store';
 import { showToast } from './toast';
-import type { Track, TrackEdit } from './types';
+import type { SmartList, Track, TrackEdit } from './types';
 
 /**
  * Copia de seguridad de lo que el usuario ha hecho en la app.
@@ -21,6 +21,8 @@ type Backup = {
   icons: Record<string, string>;
   edits: Record<string, BackupEdit>;
   playCounts: Record<string, number>;
+  /** Las reglas usan nombres (artista, género…), no ids: sirven en cualquier teléfono. */
+  smartLists?: SmartList[];
   settings: unknown;
   theme: unknown;
 };
@@ -69,6 +71,7 @@ async function buildBackup(): Promise<Backup> {
     icons: mapRecord(u.trackIcons),
     edits,
     playCounts: mapRecord(u.playCounts),
+    smartLists: u.smartLists,
     settings: u.settings,
     theme: { ...u.theme, customWallpaper: undefined, wallpaper: u.theme.wallpaper === 'custom' ? 'neon' : u.theme.wallpaper },
   };
@@ -165,6 +168,12 @@ export async function importBackup() {
       }
     }
 
+    const smartLists = [...u.smartLists];
+    for (const l of b.smartLists ?? []) {
+      if (!l?.name || smartLists.some((x) => x.name === l.name)) continue;
+      smartLists.push({ ...l, id: `sl_${Date.now().toString(36)}${smartLists.length}` });
+    }
+
     const trackIcons = { ...u.trackIcons };
     for (const [key, icon] of Object.entries(b.icons ?? {})) {
       const id = find(key);
@@ -191,6 +200,7 @@ export async function importBackup() {
     useUser.setState({
       favorites,
       playlists,
+      smartLists,
       trackIcons,
       playCounts,
       edits,

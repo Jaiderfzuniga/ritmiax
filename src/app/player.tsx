@@ -97,6 +97,8 @@ export default function PlayerScreen() {
           onPress={() => router.back()}
           label="Cerrar"
         />
+        {/* Mismo ancho que el botón del carro, para que las pestañas queden centradas */}
+        <View style={{ width: 36 }} />
         <View style={{ alignItems: "center", flex: 1 }}>
           <View style={styles.tabs}>
             <Pressable onPress={() => setView("song")} hitSlop={8}>
@@ -115,6 +117,13 @@ export default function PlayerScreen() {
             {index + 1} de {queueLen}
           </Text>
         </View>
+        <IconButton
+          name="car-sport-outline"
+          size={24}
+          color={C.sub}
+          onPress={() => router.push("/car")}
+          label="Modo carro"
+        />
         <IconButton
           name="ellipsis-vertical"
           size={22}

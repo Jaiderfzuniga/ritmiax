@@ -18,11 +18,12 @@ function shareText(track: Track) {
   return `🎧 Estoy escuchando "${track.title}"${by} en Ritmiax 🎶`;
 }
 
-/** Comparte la tarjeta como imagen (o el texto si no se puede). */
-export async function shareTrackCard(
+/** Convierte una vista en imagen y la comparte; si no se puede, comparte el texto. */
+export async function shareViewImage(
   view: Parameters<typeof CaptureRef>[0] | null,
-  track: Track,
+  text: string,
   size?: { w: number; h: number },
+  dialogTitle = 'Compartir',
 ): Promise<'image' | 'text' | 'cancelled'> {
   if (view && canShareImage()) {
     const { captureRef } = await import('react-native-view-shot');
@@ -30,9 +31,18 @@ export async function shareTrackCard(
     // Imagen grande (1080 px de ancho, como una foto de historia) y en JPG, sin transparencias
     const out = size && size.w > 0 ? { width: 1080, height: Math.round((1080 * size.h) / size.w) } : {};
     const uri = await captureRef(view, { format: 'jpg', quality: 0.95, result: 'tmpfile', ...out });
-    await Sharing.shareAsync(uri, { mimeType: 'image/jpeg', dialogTitle: 'Compartir canción' });
+    await Sharing.shareAsync(uri, { mimeType: 'image/jpeg', dialogTitle });
     return 'image';
   }
-  const res = await Share.share({ message: shareText(track) });
+  const res = await Share.share({ message: text });
   return res.action === Share.dismissedAction ? 'cancelled' : 'text';
+}
+
+/** Comparte la tarjeta como imagen (o el texto si no se puede). */
+export function shareTrackCard(
+  view: Parameters<typeof CaptureRef>[0] | null,
+  track: Track,
+  size?: { w: number; h: number },
+): Promise<'image' | 'text' | 'cancelled'> {
+  return shareViewImage(view, shareText(track), size, 'Compartir canción');
 }

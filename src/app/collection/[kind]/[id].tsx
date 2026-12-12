@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { FlatList, Text, View } from 'react-native';
 import { Artwork } from '../../../components/Artwork';
 import { MiniPlayer, MINI_HEIGHT } from '../../../components/MiniPlayer';
@@ -7,6 +7,8 @@ import { openPlaylistPicker } from '../../../components/Sheets';
 import { TrackRow } from '../../../components/TrackRow';
 import { C, EmptyState, IconButton, PlayBar, themed } from '../../../components/ui';
 import { useCollection } from '../../../lib/collections';
+import { describeRule, ruleIsEmpty } from '../../../lib/rules';
+import { useUser } from '../../../lib/store';
 import { changeCover } from '../../../lib/edits';
 import { plural } from '../../../lib/format';
 import { playTracks, shufflePlay } from '../../../lib/player';
@@ -26,18 +28,31 @@ export default function CollectionScreen() {
   const { title, tracks, editable } = useCollection(kind, id);
   const art = tracks.find((t) => t.artwork)?.artwork;
   const minutes = Math.round(tracks.reduce((a, t) => a + t.duration, 0) / 60);
+  const ruleId = kind === 'smart' && id.startsWith('rule:') ? id.slice(5) : undefined;
+  const ruleList = useUser((s) => (ruleId ? s.smartLists.find((l) => l.id === ruleId) : undefined));
+  const rulesText = ruleList
+    ? ruleList.rules
+        .filter((r) => !ruleIsEmpty(r))
+        .map(describeRule)
+        .join(ruleList.match === 'all' ? ' · ' : ' o ')
+    : '';
 
   return (
     <View style={{ flex: 1 }}>
       <ScreenHeader
         title=""
         right={
-          tracks.length ? (
+          tracks.length || ruleList ? (
             <View style={{ flexDirection: 'row' }}>
+              {ruleList ? (
+                <IconButton name="create-outline" onPress={() => router.push({ pathname: '/smart/[id]', params: { id: ruleList.id } })} label="Editar reglas" />
+              ) : null}
               {kind === 'album' || kind === 'playlist' ? (
                 <IconButton name="image-outline" onPress={() => changeCover(tracks.map((t) => t.id))} label="Cambiar portada" />
               ) : null}
-              <IconButton name="add-circle-outline" onPress={() => openPlaylistPicker(tracks.map((t) => t.id))} label="Añadir todo a una lista" />
+              {tracks.length ? (
+                <IconButton name="add-circle-outline" onPress={() => openPlaylistPicker(tracks.map((t) => t.id))} label="Añadir todo a una lista" />
+              ) : null}
             </View>
           ) : null
         }
@@ -58,12 +73,17 @@ export default function CollectionScreen() {
                 letter={kind === 'artist' ? title : undefined}
               />
               <View style={{ flex: 1 }}>
-                <Text style={styles.kind}>{SUBTITLE[kind]}</Text>
+                <Text style={styles.kind}>{ruleList ? 'Lista inteligente' : SUBTITLE[kind]}</Text>
                 <Text style={styles.title} numberOfLines={3}>{title}</Text>
                 <Text style={styles.meta}>
                   {plural(tracks.length, 'canción', 'canciones')}
                   {minutes ? ` · ${minutes} min` : ''}
                 </Text>
+                {ruleList ? (
+                  <Text style={styles.rules} numberOfLines={3}>
+                    ✨ Se actualiza sola{rulesText ? ` · ${rulesText}` : ''}
+                  </Text>
+                ) : null}
               </View>
             </View>
             {tracks.length ? <PlayBar onShuffle={() => shufflePlay(tracks)} onPlay={() => playTracks(tracks, 0, { shuffle: false })} /> : null}
@@ -73,7 +93,13 @@ export default function CollectionScreen() {
           <EmptyState
             icon="musical-notes-outline"
             title="No hay canciones aquí"
-            text={editable ? 'Mantén pulsada una canción y elige "Añadir a una lista".' : undefined}
+            text={
+              editable
+                ? 'Mantén pulsada una canción y elige "Añadir a una lista".'
+                : ruleList
+                  ? 'Ninguna canción cumple las reglas todavía. Toca el lápiz para cambiarlas.'
+                  : undefined
+            }
           />
         }
         renderItem={({ item, index }) => (
@@ -90,4 +116,5 @@ const styles = themed(() => ({
   kind: { color: C.sub, fontSize: 13, textTransform: 'uppercase', letterSpacing: 1.5, fontWeight: '700' },
   title: { color: C.text, fontSize: 26, fontWeight: '800', marginTop: 4 },
   meta: { color: C.sub, fontSize: 14, marginTop: 6 },
+  rules: { color: C.sub, fontSize: 13, marginTop: 6, lineHeight: 18 },
 }));

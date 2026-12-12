@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { SonoraEq, type EqInfo } from '../../modules/sonora-eq';
+import { logError } from './errorLog';
 
 /** Las 5 bandas que se muestran en pantalla (Hz). */
 export const BANDS = [60, 230, 910, 3600, 14000];
@@ -84,6 +85,7 @@ export async function attachEq(player: object) {
   } catch (e) {
     if (attached !== player) return;
     useEqInfo.setState({ info: { available: false, reason: String((e as Error)?.message ?? e) } });
+    if (tries >= 3) logError('warn', 'El ecualizador no se pudo conectar', String((e as Error)?.message ?? e));
   }
 }
 

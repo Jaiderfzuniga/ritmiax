@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { monthKey, useLibrary, usePlayer, useUser, useVisibleTracks } from './store';
 import { buildSlotMix, SLOTS } from './discover';
+import { useRuleTracks } from './rules';
 import type { CollectionKind, Track } from './types';
 
 export type Group = { name: string; tracks: Track[] };
@@ -77,9 +78,14 @@ export function useCollection(kind: CollectionKind, id: string): { title: string
   const tracks = useVisibleTracks();
   const smart = useSmartLists();
   const playlists = useUser((s) => s.playlists);
+  const ruleList = useUser((s) => (kind === 'smart' && id.startsWith('rule:') ? s.smartLists.find((l) => l.id === id.slice(5)) : undefined));
+  const ruleTracks = useRuleTracks(ruleList);
   return useMemo(() => {
     switch (kind) {
       case 'smart': {
+        if (id.startsWith('rule:')) {
+          return { title: ruleList ? `${ruleList.emoji} ${ruleList.name}` : 'Lista eliminada', tracks: ruleTracks, editable: false };
+        }
         if (id.startsWith('slot')) {
           const n = Number(id.slice(4)) || 0;
           return { title: SLOTS[n]?.name ?? 'Mix', tracks: buildSlotMix(n, tracks), editable: false };
@@ -99,7 +105,7 @@ export function useCollection(kind: CollectionKind, id: string): { title: string
       default:
         return { title: id, tracks: tracks.filter((t) => t[kind] === id), editable: false };
     }
-  }, [kind, id, tracks, smart, playlists]);
+  }, [kind, id, tracks, smart, playlists, ruleList, ruleTracks]);
 }
 
 export function useQueueTracks(): Track[] {

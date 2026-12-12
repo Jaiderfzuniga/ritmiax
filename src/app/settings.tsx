@@ -8,6 +8,7 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { openSleepTimer } from '../components/Sheets';
 import { C, useAccent, themed } from '../components/ui';
 import { exportBackup, importBackup } from '../lib/backup';
+import { useErrorLog } from '../lib/errorLog';
 import { askName } from '../lib/greeting';
 import { importFilesWeb, scanLibrary } from '../lib/library';
 import { refreshLockScreen } from '../lib/player';
@@ -24,6 +25,7 @@ export default function SettingsScreen() {
   const setSettings = useUser((s) => s.setSettings);
   const scanning = useLibrary((s) => s.scanning);
   const count = useLibrary((s) => s.tracks.length);
+  const errors = useErrorLog((s) => s.entries.length);
 
   const toggle = (value: boolean, onChange: (v: boolean) => void) => (
     <Switch
@@ -123,9 +125,9 @@ export default function SettingsScreen() {
         <Row
           icon="stats-chart-outline"
           title="Borrar historial y estadísticas"
-          sub="Reinicia lo reproducido recientemente, tus mejores pistas y el resumen del mes"
+          sub="Reinicia lo reproducido recientemente, tus mejores pistas y los resúmenes del mes y del año"
           onPress={() => {
-            const clear = () => useUser.setState({ recent: [], playCounts: {}, monthly: {} });
+            const clear = () => useUser.setState({ recent: [], playCounts: {}, monthly: {}, lastPlayed: {}, clock: {} });
             if (Platform.OS === 'web') return clear();
             Alert.alert('¿Borrar estadísticas?', 'Tus listas y favoritos no se tocan.', [
               { text: 'Cancelar', style: 'cancel' },
@@ -159,6 +161,12 @@ export default function SettingsScreen() {
           title="Buscar actualizaciones"
           sub="Descarga las mejoras nuevas y reinicia la app"
           onPress={() => checkForUpdates(true)}
+        />
+        <Row
+          icon="bug-outline"
+          title="Registro de errores"
+          sub={`${errors ? `${errors} ${errors === 1 ? 'anotado' : 'anotados'}` : 'Sin errores'} · si algo falla, compártelo desde aquí. Nada se envía solo.`}
+          onPress={() => router.push('/errors')}
         />
       </ScrollView>
     </View>
