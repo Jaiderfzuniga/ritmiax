@@ -1,5 +1,5 @@
 import { AudioPlayer, AudioPlaylist, AudioStatus, createAudioPlayer, createAudioPlaylist, setAudioModeAsync } from 'expo-audio';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 import { shuffleArray } from './format';
 import { getTrack, usePlayer, useUser } from './store';
@@ -137,7 +137,10 @@ function createNative() {
       else applyVolume(volumeFor(s.currentTime, s.duration));
       tick();
     }
-    if (mixPlan) syncDeck(s.playing, s.isBuffering);
+    if (mixPlan) {
+      syncDeck(s.playing, s.isBuffering);
+      if (s.currentIndex === usePlayer.getState().index) followSeek(s.currentTime);
+    }
     // Con el DJ, la posición la marca el plato que suena con la canción actual
     const mainIsCurrent = !mixPlan || cur() === 'main';
     usePlayer.getState().set(
@@ -270,6 +273,73 @@ export function setMixPlan(plan: ((trackId: string, duration: number) => MixCue)
   applyVolume(volumeFor(s.position, s.duration));
 }
 
+function newDeck(src: { uri: string } | null): AudioPlayer {
+  const d = createAudioPlayer(src, { updateInterval: 250 });
+  d.addListener('playbackStatusUpdate', (st) => onDeckStatus(d, st));
+  return d;
+}
+
+/** Segundo plato que ya se conectó al servicio de música / que ya no recibe botones. */
+let boundDeck: AudioPlayer | null = null;
+let mutedDeck: AudioPlayer | null = null;
+let muting = false;
+
+/**
+ * Cada reproductor de expo-audio se presenta ante Android como un reproductor con botones, y los de
+ * audífonos o Bluetooth se los lleva el último que empezó a sonar. Si es el segundo plato, "siguiente"
+ * y "pausa" no hacen nada. La única forma de quitárselos es darle un instante la notificación y
+ * devolvérsela a la playlist. Se hace una vez, con la app a la vista (en segundo plano Android no deja).
+ */
+async function muteDeckButtons() {
+  const ready = () => !!pl && !!mixPlan && lockScreenOn && AppState.currentState === 'active' && !!currentTrack();
+  if (Platform.OS !== 'android' || muting || !ready() || (deck && deck === mutedDeck)) return;
+  muting = true;
+  try {
+    const d = (deck ??= newDeck(null));
+    if (boundDeck !== d) {
+      boundDeck = d;
+      // Sólo para que se conecte al servicio, que tarda un momento
+      d.setActiveForLockScreen(true, metadata(currentTrack()!), LOCK_OPTIONS);
+      d.clearLockScreenControls();
+      await new Promise((r) => setTimeout(r, 1500));
+      if (d !== deck || !ready()) return;
+    }
+    const t = currentTrack()!;
+    d.setActiveForLockScreen(true, metadata(t), LOCK_OPTIONS);
+    pl!.setActiveForLockScreen(true, metadata(t), LOCK_OPTIONS);
+    sessionSize = usePlayer.getState().queue.length;
+    mutedDeck = d;
+  } catch {
+  } finally {
+    muting = false;
+  }
+}
+
+/* Con el segundo plato sonando, la playlist va en silencio con la misma canción: si desde la
+ * notificación o los audífonos la adelantan o la devuelven al comienzo, el plato la sigue. */
+let mainPos = -1;
+let mainAt = 0;
+let ownSeekUntil = 0;
+
+/** La app va a mover la playlist por su cuenta: eso no cuenta como un salto de afuera. */
+function ownSeek() {
+  ownSeekUntil = Date.now() + 2500;
+}
+
+function followSeek(pos: number) {
+  const now = Date.now();
+  const prev = mainPos;
+  const most = prev + ((now - mainAt) / 1000) * (usePlayer.getState().rate || 1);
+  mainPos = pos;
+  mainAt = now;
+  if (live !== 'deck' || mixFade || !deck || prev < 0 || now < ownSeekUntil || now < quietUntil) return;
+  if (pos < prev - 3 || pos > most + 4) {
+    deckLastMove = now;
+    deck.seekTo(pos).catch(() => {});
+    if (liveCue) liveCue = { ...liveCue, cueOut: Math.max(liveCue.cueOut, pos + 20) };
+  }
+}
+
 /** Plato que lleva la canción que muestra la app. */
 function cur(): Deck {
   return mixFade ? mixFade.to : live;
@@ -382,11 +452,7 @@ function startMix(secs: number): boolean {
   const to: Deck = live === 'main' ? 'deck' : 'main';
   if (to === 'deck') {
     if (deck) deck.replace(source(t));
-    else {
-      deck = createAudioPlayer(source(t), { updateInterval: 250 });
-      const d = deck;
-      d.addListener('playbackStatusUpdate', (st) => onDeckStatus(d, st));
-    }
+    else deck = newDeck(source(t));
     deckVolume = -1;
     setDeckVolume(0);
     shareEq(deck);
@@ -426,6 +492,7 @@ function finishFade() {
     // La playlist sigue, en silencio, con la canción que ahora suena en el segundo plato
     if (pl) {
       quiet();
+      ownSeek();
       pl.skipTo(usePlayer.getState().index);
       forceVolume(0);
       const pos = deck?.currentTime ?? 0;
@@ -484,6 +551,7 @@ function syncDeck(playing: boolean, buffering: boolean) {
       deckFailed();
       return;
     }
+    deckLastMove = Date.now(); // viene de una pausa: todavía no se ha movido
     d.play();
     return;
   }
@@ -493,10 +561,12 @@ function syncDeck(playing: boolean, buffering: boolean) {
 
 function deckFailed() {
   const s = usePlayer.getState();
+  const inMix = !!mixFade;
   stopDeck();
   if (!pl) return;
   quiet();
-  pl.skipTo(s.index);
+  // Fuera de una mezcla, la playlist ya va por la misma canción (en silencio): sigue donde iba
+  if (inMix || pl.currentIndex !== s.index) pl.skipTo(s.index);
   if (!pl.playing) pl.play();
   remix();
 }
@@ -669,6 +739,7 @@ function updateLockScreen() {
       } else {
         pl.updateLockScreenMetadata(metadata(t));
       }
+      if (mixPlan) muteDeckButtons();
     } else if (lockScreenOn) {
       pl.clearLockScreenControls();
       lockScreenOn = false;
@@ -797,6 +868,7 @@ export function seek(seconds: number) {
     // Si adelantas hasta cerca del corte, el DJ espera un poco más antes de mezclar
     if (liveCue) liveCue = { ...liveCue, cueOut: Math.max(liveCue.cueOut, seconds + 20) };
     if (live === 'deck' && deck) {
+      ownSeek();
       deck.seekTo(seconds).catch(() => {});
       pl?.seekTo(Math.max(0, seconds - 2)).catch(() => {});
       return;
