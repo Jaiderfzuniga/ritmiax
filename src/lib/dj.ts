@@ -283,7 +283,7 @@ function forVoice(text: string) {
 
 let utterSeq = 0;
 /** La frase que está diciendo (o por decir). */
-let utter: { id: string; text: string; tries: number; started: boolean } | null = null;
+let utter: { id: string; text: string; tries: number; started: boolean; path: 'native' | 'local' } | null = null;
 /** Frase que se dirá en un rato (falló, o acaba de decir otra). */
 let retry: { text: string; tries: number; at: number } | null = null;
 /** Vigilante: si el teléfono nunca avisa que empezó o terminó de hablar, la música vuelve a su volumen. */
@@ -311,27 +311,101 @@ function speechStarted(id: string) {
   utter.started = true;
   toldNoVoice = false;
   speakingUntil = Date.now() + 5000 + utter.text.length * 110;
+  if (utter.path === 'local' && utter.tries > 1) {
+    // La voz normal falló y la descargada sí habló: se sigue con esa un rato (sin señal, por ejemplo)
+    localUntil = Date.now() + LOCAL_MS;
+    if (!toldLocal) {
+      toldLocal = true;
+      logError('warn', 'La voz normal del DJ falló; habló con la voz sin conexión', failNotes.join('\n'));
+    }
+  }
+  failNotes = [];
 }
 
 /** La frase no sonó: se repite un rato después y, si sigue fallando, se avisa una vez. */
-function speechFailed(id: string) {
+function speechFailed(id: string, why = 'error del motor de voz') {
   if (!utter || id !== utter.id) return;
-  const { text, tries } = utter;
+  const { text, tries, path } = utter;
+  failNotes.push(`Intento ${tries} (${path === 'native' ? 'voz normal' : `voz sin conexión ${localVoice?.id ?? 'no encontrada'}`}): ${why}`);
+  if (path === 'local') localUntil = 0;
   endSpeech(id);
   if (tries < MAX_TRIES) {
     retry = { text, tries: tries + 1, at: Date.now() + RETRY_MS * tries };
-  } else if (!toldNoVoice) {
-    logError('warn', 'La voz del DJ no respondió', `Falló ${MAX_TRIES} veces. Frase: ${text.slice(0, 120)}`);
-    toldNoVoice = true;
-    showToast('La voz del DJ no respondió. Conéctate a internet un momento para que tu teléfono la descargue', 'error');
+  } else {
+    if (!toldNoVoice) {
+      const voices = esVoices.length ? `Voces en español del teléfono: ${esVoices.join(', ')}` : 'No encontré voces en español descargadas';
+      logError('warn', 'La voz del DJ no respondió', [`Frase: ${text.slice(0, 120)}`, ...failNotes, voices].join('\n'));
+      toldNoVoice = true;
+      showToast(
+        localVoice
+          ? 'La voz del DJ no respondió. Si se repite, comparte el registro de errores (en Ajustes)'
+          : 'La voz del DJ no respondió. Conéctate a internet un momento para que tu teléfono la descargue',
+        'error',
+      );
+    }
+    failNotes = [];
   }
+}
+
+/* ───────── Voz sin conexión ─────────
+ * La voz normal (módulo propio) le pide a Google "español latino" y Google puede usar su voz
+ * por internet: con mala señal se queda esperando y falla. Si eso pasa, se habla con una voz
+ * ya descargada en el teléfono, elegida por nombre (las de Google terminan en "-local").
+ */
+
+let localVoice: { id: string; lang: string } | null = null;
+let esVoices: string[] = [];
+let voiceSearchAt = 0;
+let localUntil = 0;
+let toldLocal = false;
+let failNotes: string[] = [];
+/** Cuánto se sigue con la voz descargada después de que la normal falló. */
+const LOCAL_MS = 15 * 60_000;
+
+function regionRank(lang: string) {
+  const l = lang.toLowerCase();
+  return l.startsWith('es-us') ? 0 : l.startsWith('es-mx') ? 1 : l.startsWith('es-es') ? 4 : l.startsWith('es-') ? 2 : 3;
+}
+
+async function findLocalVoice(): Promise<{ id: string; lang: string } | null> {
+  if (localVoice || !HAS_EXPO_VOICE || Platform.OS === 'web') return localVoice;
+  // Si no encontró nada, vuelve a mirar cada tanto (la voz se pudo descargar mientras tanto)
+  if (Date.now() - voiceSearchAt < 60_000) return null;
+  voiceSearchAt = Date.now();
+  try {
+    const Speech = await import('expo-speech');
+    const all = await Speech.getAvailableVoicesAsync();
+    const es = all.filter((v) => /^es/i.test(v.language) && !/network/i.test(v.identifier));
+    esVoices = es.map((v) => v.identifier).slice(0, 12);
+    const score = (v: { identifier: string; language: string }) => (/local/i.test(v.identifier) ? 0 : 10) + regionRank(v.language);
+    const best = es.sort((a, b) => score(a) - score(b))[0];
+    if (best) localVoice = { id: best.identifier, lang: best.language };
+  } catch {}
+  return localVoice;
+}
+
+async function speakLocal(id: string, clean: string) {
+  const Speech = await import('expo-speech');
+  const v = await findLocalVoice();
+  await Speech.stop();
+  if (utter?.id !== id) return;
+  Speech.speak(clean, {
+    language: v ? v.lang.split('-')[0] : 'es',
+    voice: v?.id,
+    rate: 1.02,
+    pitch: 1.05,
+    onStart: () => speechStarted(id),
+    onDone: () => endSpeech(id),
+    onStopped: () => endSpeech(id),
+    onError: () => speechFailed(id, 'la voz sin conexión dio error'),
+  });
 }
 
 if (NATIVE_VOICE) {
   try {
     SonoraEq!.addListener!('onSpeech', (e) => {
       if (e.state === 'start') speechStarted(e.id);
-      else if (e.state === 'error') speechFailed(e.id);
+      else if (e.state === 'error') speechFailed(e.id, 'la voz normal dio error (¿sin internet?)');
       else endSpeech(e.id);
     });
   } catch {}
@@ -341,7 +415,7 @@ if (NATIVE_VOICE) {
 function voiceTick() {
   const now = Date.now();
   if (speakingUntil && now > speakingUntil) {
-    if (utter && !utter.started) speechFailed(utter.id);
+    if (utter && !utter.started) speechFailed(utter.id, 'no empezó a hablar en 12 segundos');
     else endSpeech();
   }
   if (retry && now >= retry.at) {
@@ -357,17 +431,23 @@ async function speak(text: string, tries = 1) {
   const clean = forVoice(text);
   if (!clean) return;
   const id = `dj${++utterSeq}`;
-  utter = { id, text: clean, tries, started: false };
+  // Intento 1: voz normal. Intento 2: la descargada. Intento 3: la normal otra vez (por si la otra no arranca).
+  // Si hace poco la normal falló y la descargada funcionó, se usa la descargada directamente.
+  const local = HAS_EXPO_VOICE && Platform.OS !== 'web' && (!NATIVE_VOICE || tries === 2 || Date.now() < localUntil);
+  utter = { id, text: clean, tries, started: false, path: local ? 'local' : 'native' };
   lastVoiceAt = Date.now();
   speakingUntil = lastVoiceAt + START_MS;
   useDj.setState({ speaking: true });
   setDuck(DUCK); // baja la música mientras habla, como en la radio
   refreshVolume();
   try {
-    // En el último intento se prueba con la otra voz, por si la propia quedó pegada
-    if (NATIVE_VOICE && (tries < MAX_TRIES || !HAS_EXPO_VOICE)) {
+    if (!local && NATIVE_VOICE) {
       const ok = await SonoraEq!.speak!(id, clean, 1.02, 1.05);
-      if (!ok) speechFailed(id);
+      if (!ok) speechFailed(id, 'el motor de voz no se pudo abrir');
+      return;
+    }
+    if (Platform.OS !== 'web') {
+      await speakLocal(id, clean);
       return;
     }
     const Speech = await import('expo-speech');
@@ -383,7 +463,7 @@ async function speak(text: string, tries = 1) {
       onError: () => speechFailed(id),
     });
   } catch {
-    speechFailed(id);
+    speechFailed(id, 'falló al pedir la frase');
   }
 }
 
@@ -393,7 +473,7 @@ async function hush() {
   if (HAS_VOICE) {
     try {
       if (NATIVE_VOICE) await SonoraEq!.stopSpeaking?.();
-      else await (await import('expo-speech')).stop();
+      if (HAS_EXPO_VOICE) await (await import('expo-speech')).stop();
     } catch {}
   }
   endSpeech();
@@ -431,6 +511,7 @@ export function startDj(vibe: DjVibe = useDj.getState().vibe, firstId?: string) 
   const tracks = asked ? [asked, ...set.tracks] : set.tracks;
   const reasons = set.reasons;
   requests.clear();
+  findLocalVoice(); // se busca de antemano, por si hace falta
   useDj.setState({ active: true, vibe, reasons });
   setMixPlan(planFor);
   skipNextLine = true; // la primera canción la presenta el saludo
