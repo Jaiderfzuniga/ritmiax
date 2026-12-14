@@ -150,15 +150,19 @@ async function watchForCrashes() {
     const prev = raw ? (JSON.parse(raw) as Alive) : null;
     if (prev?.playing && Date.now() - prev.at < 24 * 3600_000) {
       const when = new Date(prev.at);
+      // Si al volver a abrir llegó una actualización nueva, lo más seguro es que la cerraran para recibirla
+      const updated = prev.version !== versionLabel();
       logError(
-        'crash',
-        'La app se cerró mientras sonaba música',
+        updated ? 'warn' : 'crash',
+        updated ? 'La app se cerró mientras sonaba música (y abrió con una actualización)' : 'La app se cerró mientras sonaba música',
         [
           `Última señal: ${when.getDate()}/${when.getMonth() + 1} ${when.getHours()}:${String(when.getMinutes()).padStart(2, '0')}`,
           prev.title ? `Sonaba: ${prev.title}` : '',
           `Posición en la cola: ${prev.index + 1} de ${prev.queue} · minuto ${formatTime(prev.pos)}`,
           `Versión: ${prev.version}`,
-          'Si no la cerraste tú ni apagaste el teléfono, fue un cierre inesperado.',
+          updated
+            ? 'Si la cerraste tú para actualizar, no fue un error.'
+            : 'Si no la cerraste tú ni apagaste el teléfono, fue un cierre inesperado.',
         ]
           .filter(Boolean)
           .join('\n'),

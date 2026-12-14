@@ -367,31 +367,47 @@ function regionRank(lang: string) {
   return l.startsWith('es-us') ? 0 : l.startsWith('es-mx') ? 1 : l.startsWith('es-es') ? 4 : l.startsWith('es-') ? 2 : 3;
 }
 
-async function findLocalVoice(): Promise<{ id: string; lang: string } | null> {
+let voiceSearchNote = '';
+
+/**
+ * Busca una voz en español ya descargada (las de Google terminan en "-local").
+ * `force` vuelve a mirar aunque haya mirado hace poco: justo después de arrancar,
+ * Android a veces todavía no entrega la lista de voces.
+ */
+async function findLocalVoice(force = false): Promise<{ id: string; lang: string } | null> {
   if (localVoice || !HAS_EXPO_VOICE || Platform.OS === 'web') return localVoice;
-  // Si no encontró nada, vuelve a mirar cada tanto (la voz se pudo descargar mientras tanto)
-  if (Date.now() - voiceSearchAt < 60_000) return null;
+  if (!force && Date.now() - voiceSearchAt < 60_000) return null;
   voiceSearchAt = Date.now();
   try {
     const Speech = await import('expo-speech');
-    const all = await Speech.getAvailableVoicesAsync();
-    const es = all.filter((v) => /^es/i.test(v.language) && !/network/i.test(v.identifier));
+    const all = (await Speech.getAvailableVoicesAsync()) ?? [];
+    const es = all.filter((v) => v && /^es/i.test(v.language ?? '') && v.identifier && !/network/i.test(v.identifier));
     esVoices = es.map((v) => v.identifier).slice(0, 12);
     const score = (v: { identifier: string; language: string }) => (/local/i.test(v.identifier) ? 0 : 10) + regionRank(v.language);
     const best = es.sort((a, b) => score(a) - score(b))[0];
     if (best) localVoice = { id: best.identifier, lang: best.language };
-  } catch {}
+    else voiceSearchNote = all.length ? `el teléfono tiene ${all.length} voces, ninguna en español descargada` : 'Android no entregó la lista de voces';
+  } catch (e) {
+    voiceSearchNote = `no se pudo leer la lista de voces (${errText(e)})`;
+  }
   return localVoice;
 }
 
-async function speakLocal(id: string, clean: string) {
+function errText(e: unknown) {
+  return String((e as Error)?.message ?? e).split('\n')[0].slice(0, 120);
+}
+
+/** Habla con la voz descargada. Devuelve false si no hay ninguna para usar. */
+async function speakLocal(id: string, clean: string): Promise<boolean> {
   const Speech = await import('expo-speech');
-  const v = await findLocalVoice();
+  const v = await findLocalVoice(true);
+  if (!v) return false;
   await Speech.stop();
-  if (utter?.id !== id) return;
+  if (utter?.id !== id) return true;
+  // Solo valores definidos: un campo vacío hace fallar a expo-speech en Android
   Speech.speak(clean, {
-    language: v ? v.lang.split('-')[0] : 'es',
-    voice: v?.id,
+    language: v.lang.split('-')[0] || 'es',
+    voice: v.id,
     rate: 1.02,
     pitch: 1.05,
     onStart: () => speechStarted(id),
@@ -399,6 +415,7 @@ async function speakLocal(id: string, clean: string) {
     onStopped: () => endSpeech(id),
     onError: () => speechFailed(id, 'la voz sin conexión dio error'),
   });
+  return true;
 }
 
 if (NATIVE_VOICE) {
@@ -447,7 +464,17 @@ async function speak(text: string, tries = 1) {
       return;
     }
     if (Platform.OS !== 'web') {
-      await speakLocal(id, clean);
+      if (await speakLocal(id, clean)) return;
+      // No hay voz descargada a mano: se prueba otra vez con la normal
+      failNotes.push(`Intento ${tries}: no encontró la voz sin conexión (${voiceSearchNote || 'sin datos'})`);
+      if (utter?.id !== id) return;
+      utter.path = 'native';
+      if (NATIVE_VOICE) {
+        const ok = await SonoraEq!.speak!(id, clean, 1.02, 1.05);
+        if (!ok) speechFailed(id, 'el motor de voz no se pudo abrir');
+      } else {
+        speechFailed(id, 'no hay voz para hablar');
+      }
       return;
     }
     const Speech = await import('expo-speech');
