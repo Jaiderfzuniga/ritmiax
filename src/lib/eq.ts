@@ -99,13 +99,23 @@ export function retryEq(force = false) {
   attachEq(attached);
 }
 
+/** Reproductor que se está oyendo: es el que debe llevar el ecualizador. */
+let target: object | null = null;
+
 /**
- * Le pasa el ecualizador a otro reproductor (el segundo plato del DJ) compartiendo la
- * sesión de audio. En APKs viejos no existe y ese plato suena sin ecualizar.
+ * Lleva el ecualizador al reproductor que se oye (los dos platos del DJ se turnan).
+ * No se puede compartir la sesión de audio entre los dos: con el ecualizador encendido Android
+ * maneja UN solo volumen por sesión, así que el plato que va en silencio se oía, o se callaban los dos.
  */
-export function shareEq(player: object) {
-  if (!SonoraEq?.share || !useEqInfo.getState().info?.available) return;
-  SonoraEq.share(player).catch(() => {});
+export function followEq(player: object) {
+  if (target === player) return;
+  target = player;
+  moveEq();
+}
+
+function moveEq() {
+  // Apagado no hace falta moverlo: se conecta al que suene cuando lo enciendan
+  if (SonoraEq && target && attached !== target && useEq.getState().enabled) attachEq(target);
 }
 
 /** Para cada banda real del teléfono, toma el valor de la banda de pantalla más cercana. */
@@ -133,4 +143,7 @@ export function applyEq() {
   } catch {}
 }
 
-useEq.subscribe(applyEq);
+useEq.subscribe(() => {
+  moveEq();
+  applyEq();
+});

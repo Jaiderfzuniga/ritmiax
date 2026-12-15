@@ -6,7 +6,7 @@ import { getTrack, usePlayer, useUser } from './store';
 import { logError } from './errorLog';
 import { showToast } from './toast';
 import { startWidgetSync } from '../widgets/sync';
-import { attachEq, retryEq, shareEq } from './eq';
+import { attachEq, followEq, retryEq } from './eq';
 import { cancelSleep, SLEEP_FADE_SECS, useSleep } from './sleep';
 import type { RepeatMode, Track } from './types';
 
@@ -120,6 +120,7 @@ function createNative() {
   pl = created;
   currentVolume = 1;
   attachEq(created);
+  followEq(created);
   // La playlist nueva empieza a velocidad normal
   if (usePlayer.getState().rate !== 1) applyRate(usePlayer.getState().rate);
 
@@ -238,6 +239,8 @@ export type MixCue = { cueIn: number; cueOut: number; fade: number };
 type Deck = 'main' | 'deck';
 
 const QUICK_MIX = 2.5;
+/** Lo máximo que se espera a que cargue la canción que entra. */
+const MAX_ENTRY_MS = 6000;
 let mixPlan: ((trackId: string, duration: number) => MixCue) | null = null;
 let deck: AudioPlayer | null = null;
 let deckVolume = 0;
@@ -246,7 +249,7 @@ let deckLastMove = 0;
 let deckWaitSince = 0;
 /** Plato que suena con la canción actual cuando no hay mezcla en curso. */
 let live: Deck = 'main';
-let mixFade: { from: Deck; to: Deck; secs: number; elapsed: number; last: number } | null = null;
+let mixFade: { from: Deck; to: Deck; secs: number; elapsed: number; last: number; since: number; entered: boolean } | null = null;
 /** Corte de la canción actual. */
 let liveCue: MixCue | null = null;
 let liveCueId = '';
@@ -379,8 +382,16 @@ function baseVolume(): number {
 
 const step = (v: number) => Math.round(v * 50) / 50;
 
+/** El ecualizador va con el plato que más se oye: a mitad de la mezcla pasa al que entra. */
+function moveEqToLive() {
+  const d = mixFade ? (mixFade.elapsed >= mixFade.secs * 500 ? mixFade.to : mixFade.from) : live;
+  const p = d === 'main' ? pl : deck;
+  if (p) followEq(p);
+}
+
 function mixVolumes() {
   const base = baseVolume();
+  moveEqToLive();
   if (mixFade) {
     const p = clamp01(mixFade.elapsed / (mixFade.secs * 1000));
     // Curvas de potencia constante: el volumen total no se cae a la mitad de la mezcla
@@ -405,6 +416,14 @@ function mixTick() {
     const now = Date.now();
     const dt = Math.min(600, Math.max(0, now - mixFade.last));
     mixFade.last = now;
+    // La actual no empieza a bajar hasta que la nueva suene de verdad: si tarda en cargar, no queda un hueco
+    if (!mixFade.entered) {
+      mixFade.entered = !!(mixFade.to === 'main' ? pl : deck)?.playing || now - mixFade.since > MAX_ENTRY_MS;
+      if (!mixFade.entered) {
+        mixVolumes();
+        return;
+      }
+    }
     mixFade.elapsed += dt * (usePlayer.getState().rate || 1);
     if (mixFade.elapsed >= mixFade.secs * 1000) {
       finishFade();
@@ -456,7 +475,6 @@ function startMix(secs: number): boolean {
     else deck = newDeck(source(t));
     deckVolume = -1;
     setDeckVolume(0);
-    shareEq(deck);
     try {
       deck.playbackRate = s.rate;
     } catch {}
@@ -472,7 +490,7 @@ function startMix(secs: number): boolean {
     if (cue.cueIn > 0) pl.seekTo(cue.cueIn).catch(() => {});
     if (!pl.playing) pl.play();
   }
-  mixFade = { from: live, to, secs: Math.max(0.5, secs), elapsed: 0, last: Date.now() };
+  mixFade = { from: live, to, secs: Math.max(0.5, secs), elapsed: 0, last: Date.now(), since: Date.now(), entered: false };
   liveCue = cue;
   liveCueId = t.id;
   useMix.setState({ mixing: true, quick: secs <= QUICK_MIX });
@@ -516,6 +534,7 @@ function stopDeck() {
     pauseDeck();
     setDeckVolume(0);
   }
+  moveEqToLive();
 }
 
 /**
