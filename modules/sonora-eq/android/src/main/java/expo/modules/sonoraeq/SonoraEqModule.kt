@@ -8,6 +8,7 @@ import android.media.audiofx.Equalizer
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -72,11 +73,15 @@ class SonoraEqModule : Module() {
 
   private var tts: TextToSpeech? = null
   private var ttsReady = false
-  private val pending = ArrayDeque<Pair<String, String>>()
+  private data class Utt(val id: String, val text: String, val offline: Boolean)
+  private val pending = ArrayDeque<Utt>()
+  /** Modo que tiene puesto el motor ahora: null = no se sabe (motor nuevo). */
+  private var mode: Boolean? = null
+  private var offlineName: String? = null
 
-  private fun emitSpeech(id: String, state: String) {
+  private fun emitSpeech(id: String, state: String, code: Int = 0) {
     try {
-      sendEvent("onSpeech", mapOf("id" to id, "state" to state))
+      sendEvent("onSpeech", mapOf("id" to id, "state" to state, "code" to code))
     } catch (_: Throwable) {}
   }
 
@@ -85,10 +90,11 @@ class SonoraEqModule : Module() {
     try { tts?.shutdown() } catch (_: Throwable) {}
     tts = null
     ttsReady = false
+    mode = null
   }
 
-  /** Español latino si el teléfono lo tiene; si no, cualquier español. */
-  private fun configure(engine: TextToSpeech) {
+  /** Español latino si el teléfono lo tiene; si no, cualquier español. Google puede usar su voz por internet. */
+  private fun setDefaultLanguage(engine: TextToSpeech) {
     val candidates = listOf(
       Locale("es", "US"), Locale("es", "MX"), Locale("es", "CO"), Locale("es", "419"), Locale("es", "ES"), Locale("es")
     )
@@ -99,26 +105,75 @@ class SonoraEqModule : Module() {
         break
       }
     }
-    // Que suene por el volumen de la música
-    engine.setAudioAttributes(
-      AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-        .build()
-    )
+  }
+
+  /** La voz en español ya descargada en el teléfono (no necesita internet). */
+  private fun bestOffline(engine: TextToSpeech): Voice? {
+    val all = try { engine.voices?.toList() } catch (_: Throwable) { null } ?: return null
+    // Google da los idiomas con códigos de 3 letras (spa-USA), otros motores con 2 (es-US)
+    fun spanish(v: Voice): Boolean {
+      val iso3 = try { v.locale.isO3Language } catch (_: Throwable) { "" }
+      return iso3 == "spa" || v.locale.language == "es" || v.locale.language == "spa" || v.name.lowercase().startsWith("es-")
+    }
+    val ok = all.filter {
+      spanish(it) &&
+        !it.isNetworkConnectionRequired &&
+        !it.name.contains("network", ignoreCase = true) &&
+        !(it.features ?: emptySet()).contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+    }
+    fun rank(v: Voice): Int {
+      val n = v.name.lowercase()
+      val c = try { v.locale.isO3Country } catch (_: Throwable) { v.locale.country }.uppercase()
+      val region = when {
+        n.startsWith("es-us") || c == "USA" || c == "US" -> 0
+        n.startsWith("es-mx") || c == "MEX" || c == "MX" -> 1
+        n.startsWith("es-co") || c == "COL" || c == "CO" -> 2
+        n.startsWith("es-es") || c == "ESP" || c == "ES" -> 5
+        else -> 3
+      }
+      // "esc" es la misma voz que Google usa por internet para es-US
+      val name = if (n.contains("-esc-")) 0 else if (n.endsWith("-local")) 1 else 2
+      return region * 10 + name
+    }
+    return ok.minByOrNull(::rank)
+  }
+
+  private fun applyMode(engine: TextToSpeech, offline: Boolean) {
+    if (mode == offline) return
+    try {
+      val v = if (offline) bestOffline(engine) else null
+      if (offline) offlineName = v?.name
+      if (v != null) {
+        engine.voice = v
+      } else {
+        setDefaultLanguage(engine)
+      }
+    } catch (t: Throwable) {
+      Log.w("SonoraEq", "Voz sin configurar", t)
+    }
+    mode = offline
+    Log.i("SonoraEq", "Voz del DJ: ${if (offline) offlineName ?: "sin voz descargada" else "normal"}")
   }
 
   private fun onTtsInit(engine: TextToSpeech, status: Int) {
     if (tts !== engine) return
     if (status == TextToSpeech.SUCCESS) {
       ttsReady = true
-      try { configure(engine) } catch (t: Throwable) { Log.w("SonoraEq", "Voz sin configurar", t) }
+      // Que suene por el volumen de la música
+      try {
+        engine.setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        )
+      } catch (_: Throwable) {}
       while (pending.isNotEmpty()) {
-        val (id, text) = pending.removeFirst()
-        say(engine, id, text, retry = false)
+        val u = pending.removeFirst()
+        say(engine, u, retry = false)
       }
     } else {
-      pending.forEach { emitSpeech(it.first, "error") }
+      pending.forEach { emitSpeech(it.id, "error", -100) }
       pending.clear()
       shutdownTts()
     }
@@ -128,6 +183,7 @@ class SonoraEqModule : Module() {
     tts?.let { return it }
     val ctx = appContext.reactContext?.applicationContext ?: return null
     ttsReady = false
+    mode = null
     // Android puede avisar el resultado antes de que el constructor termine (cuando falla)
     val holder = arrayOfNulls<TextToSpeech>(1)
     var early: Int? = null
@@ -145,30 +201,46 @@ class SonoraEqModule : Module() {
       override fun onDone(utteranceId: String) = emitSpeech(utteranceId, "done")
       override fun onStop(utteranceId: String, interrupted: Boolean) = emitSpeech(utteranceId, "stopped")
       @Deprecated("Deprecated in Java")
-      override fun onError(utteranceId: String) = emitSpeech(utteranceId, "error")
-      override fun onError(utteranceId: String, errorCode: Int) = emitSpeech(utteranceId, "error")
+      override fun onError(utteranceId: String) = emitSpeech(utteranceId, "error", -1)
+      override fun onError(utteranceId: String, errorCode: Int) = emitSpeech(utteranceId, "error", errorCode)
     })
     tts = engine
     early?.let { onTtsInit(engine, it) }
     return tts
   }
 
-  private fun say(engine: TextToSpeech, id: String, text: String, retry: Boolean) {
+  private fun say(engine: TextToSpeech, u: Utt, retry: Boolean) {
+    applyMode(engine, u.offline)
     val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f) }
-    val result = try { engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) } catch (_: Throwable) { TextToSpeech.ERROR }
+    val result = try { engine.speak(u.text, TextToSpeech.QUEUE_FLUSH, params, u.id) } catch (_: Throwable) { TextToSpeech.ERROR }
     if (result == TextToSpeech.ERROR) {
       // El motor de voz murió (Android lo cerró): se crea otro y se intenta una vez más
       shutdownTts()
       if (retry) {
-        pending.addLast(id to text)
+        pending.addLast(u)
         if (ensureTts() == null) {
           pending.clear()
-          emitSpeech(id, "error")
+          emitSpeech(u.id, "error", -101)
         }
       } else {
-        emitSpeech(id, "error")
+        emitSpeech(u.id, "error", -102)
       }
     }
+  }
+
+  private fun queueSpeech(u: Utt, rate: Double, pitch: Double): Boolean {
+    val engine = ensureTts() ?: return false
+    try {
+      engine.setSpeechRate(rate.toFloat())
+      engine.setPitch(pitch.toFloat())
+    } catch (_: Throwable) {}
+    if (ttsReady) {
+      say(engine, u, retry = true)
+    } else {
+      pending.clear()
+      pending.addLast(u)
+    }
+    return true
   }
 
   override fun definition() = ModuleDefinition {
@@ -195,22 +267,19 @@ class SonoraEqModule : Module() {
 
     // Dice un texto. El resultado llega por el evento onSpeech (start, done, stopped, error).
     AsyncFunction("speak") { id: String, text: String, rate: Double, pitch: Double ->
-      val engine = ensureTts()
-      if (engine == null) {
-        false
-      } else {
-        try {
-          engine.setSpeechRate(rate.toFloat())
-          engine.setPitch(pitch.toFloat())
-        } catch (_: Throwable) {}
-        if (ttsReady) {
-          say(engine, id, text, retry = true)
-        } else {
-          pending.clear()
-          pending.addLast(id to text)
-        }
-        true
-      }
+      queueSpeech(Utt(id, text, false), rate, pitch)
+    }.runOnQueue(Queues.MAIN)
+
+    // Desde el APK 13. offline = true: con la voz en español ya descargada (no usa internet).
+    AsyncFunction("speakWith") { id: String, text: String, rate: Double, pitch: Double, offline: Boolean ->
+      queueSpeech(Utt(id, text, offline), rate, pitch)
+    }.runOnQueue(Queues.MAIN)
+
+    // Qué voz sin conexión hay (para el registro de errores). Vacío si el motor no está listo.
+    AsyncFunction("voiceInfo") {
+      val engine = tts
+      val offline = if (engine != null && ttsReady) bestOffline(engine)?.name else null
+      mapOf("ready" to (engine != null && ttsReady), "offline" to (offline ?: offlineName ?: ""))
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("stopSpeaking") {

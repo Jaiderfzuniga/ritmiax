@@ -1,3 +1,4 @@
+import { APK_LABEL } from '../../modules/sonora-eq';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { AppState, Platform, Share } from 'react-native';
@@ -196,7 +197,7 @@ export function errorReport(): string {
   const entries = useErrorLog.getState().entries.slice(-80).reverse();
   const head = [
     'Registro de errores de Ritmiax',
-    `Versión ${Constants.expoConfig?.version ?? '?'} · ${versionLabel()}`,
+    `Versión ${Constants.expoConfig?.version ?? '?'} · ${versionLabel()} · ${APK_LABEL}`,
     `Teléfono: ${device}`,
     `Creado: ${stamp(Date.now())}`,
     '',

@@ -3,7 +3,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import { SonoraEq } from '../../modules/sonora-eq';
+import { APK_LABEL, SonoraEq } from '../../modules/sonora-eq';
 import { buildSlotMix } from './discover';
 import { shuffleArray } from './format';
 import { addToQueue, type MixCue, playNext, playTracks, refreshVolume, setDuck, setMixPlan, setPlayerHooks, useMix } from './player';
@@ -259,13 +259,18 @@ function introFor(vibe: DjVibe): string {
 }
 
 /* ───────── Voz ─────────
- * Desde el APK 12 la voz la pone el módulo propio de la app (no se apaga cuando Android cierra
- * la ventana). En APKs anteriores se usa expo-speech.
+ * La voz la pone el módulo propio de la app (no se apaga cuando Android cierra la ventana).
+ * Desde el APK 13 puede pedir la voz en español ya descargada en el teléfono, que no depende
+ * de internet: la voz "normal" de Google usa internet si hay, y con mala señal se queda muda.
+ * expo-speech solo se usa en la web y en APKs viejos (hasta el 11): apaga su motor cuando Android
+ * cierra la ventana y no lo vuelve a crear, así que el DJ se queda mudo hasta reiniciar la app.
  */
 
 const NATIVE_VOICE = !!SonoraEq?.speak;
-const HAS_EXPO_VOICE = Platform.OS === 'web' || !!requireOptionalNativeModule('ExpoSpeech');
-const HAS_VOICE = NATIVE_VOICE || HAS_EXPO_VOICE;
+/** APK 13 en adelante. */
+const NATIVE_OFFLINE = !!SonoraEq?.speakWith;
+const EXPO_VOICE = !NATIVE_VOICE && (Platform.OS === 'web' || !!requireOptionalNativeModule('ExpoSpeech'));
+const HAS_VOICE = NATIVE_VOICE || EXPO_VOICE;
 /** El teléfono puede hablar (en APKs viejos el DJ solo escribe). */
 export const DJ_VOICE = HAS_VOICE;
 /** Cuánto baja la música mientras habla. */
@@ -281,21 +286,58 @@ function forVoice(text: string) {
     .trim();
 }
 
+type VoicePath = 'offline' | 'normal' | 'expo';
+const PATH_NAME: Record<VoicePath, string> = { offline: 'voz descargada', normal: 'voz normal', expo: 'voz del sistema' };
+
 let utterSeq = 0;
 /** La frase que está diciendo (o por decir). */
-let utter: { id: string; text: string; tries: number; started: boolean; path: 'native' | 'local' } | null = null;
+let utter: { id: string; text: string; tries: number; started: boolean; path: VoicePath } | null = null;
 /** Frase que se dirá en un rato (falló, o acaba de decir otra). */
 let retry: { text: string; tries: number; at: number } | null = null;
 /** Vigilante: si el teléfono nunca avisa que empezó o terminó de hablar, la música vuelve a su volumen. */
 let speakingUntil = 0;
 let lastVoiceAt = 0;
 let toldNoVoice = false;
+let toldSwitch = false;
+/** Si la voz descargada falló y la normal sí habló, se sigue con la normal un rato. */
+let normalUntil = 0;
+const SWITCH_MS = 15 * 60_000;
+/** Qué pasó en cada intento de la frase actual (para el registro de errores). */
+let failNotes: string[] = [];
 
 const MAX_TRIES = 3;
-/** Espera antes de repetir una frase que falló (la primera vez, Google puede estar descargando la voz). */
+/** Espera antes de repetir una frase que falló. */
 const RETRY_MS = 5000;
 /** Si en este tiempo no ha empezado a hablar, algo falló. */
 const START_MS = 12000;
+
+/** Códigos de error de la voz de Android (y unos propios del módulo, negativos de -100). */
+const TTS_ERRORS: Record<number, string> = {
+  [-1]: 'error general',
+  [-2]: 'no pudo armar la voz',
+  [-3]: 'el servicio de voz falló',
+  [-4]: 'no pudo sonar',
+  [-5]: 'necesitaba internet y no hay',
+  [-6]: 'el internet está demasiado lento',
+  [-7]: 'la voz aún no está descargada',
+  [-8]: 'pedido inválido',
+  [-100]: 'el motor de voz no arrancó',
+  [-101]: 'no se pudo volver a abrir el motor de voz',
+  [-102]: 'el motor de voz se cerró',
+};
+
+/** Qué voz usar en cada intento. */
+function pathFor(tries: number): VoicePath {
+  if (!NATIVE_VOICE) return 'expo';
+  if (!NATIVE_OFFLINE) return 'normal';
+  const first: VoicePath = Date.now() < normalUntil ? 'normal' : 'offline';
+  const other: VoicePath = first === 'offline' ? 'normal' : 'offline';
+  return tries === 2 ? other : first;
+}
+
+function errText(e: unknown) {
+  return String((e as Error)?.message ?? e).split('\n')[0].slice(0, 120);
+}
 
 function endSpeech(id?: string) {
   if (id && id !== utter?.id) return;
@@ -311,35 +353,46 @@ function speechStarted(id: string) {
   utter.started = true;
   toldNoVoice = false;
   speakingUntil = Date.now() + 5000 + utter.text.length * 110;
-  if (utter.path === 'local' && utter.tries > 1) {
-    // La voz normal falló y la descargada sí habló: se sigue con esa un rato (sin señal, por ejemplo)
-    localUntil = Date.now() + LOCAL_MS;
-    if (!toldLocal) {
-      toldLocal = true;
-      logError('warn', 'La voz normal del DJ falló; habló con la voz sin conexión', failNotes.join('\n'));
+  if (utter.path === 'normal' && utter.tries > 1 && NATIVE_OFFLINE) {
+    normalUntil = Date.now() + SWITCH_MS;
+    if (!toldSwitch) {
+      toldSwitch = true;
+      logError('warn', 'La voz descargada del DJ falló; habló con la voz normal', failNotes.join('\n'));
     }
   }
   failNotes = [];
+}
+
+async function voiceReport() {
+  if (!NATIVE_OFFLINE) return `Instalado: ${APK_LABEL}. La voz descargada necesita el APK 13`;
+  try {
+    const v = await SonoraEq!.voiceInfo!();
+    return v.offline ? `Voz descargada: ${v.offline}` : v.ready ? 'No encontré voz en español descargada' : 'El motor de voz no estaba listo';
+  } catch (e) {
+    return `No se pudo leer la voz (${errText(e)})`;
+  }
 }
 
 /** La frase no sonó: se repite un rato después y, si sigue fallando, se avisa una vez. */
 function speechFailed(id: string, why = 'error del motor de voz') {
   if (!utter || id !== utter.id) return;
   const { text, tries, path } = utter;
-  failNotes.push(`Intento ${tries} (${path === 'native' ? 'voz normal' : `voz sin conexión ${localVoice?.id ?? 'no encontrada'}`}): ${why}`);
-  if (path === 'local') localUntil = 0;
+  failNotes.push(`Intento ${tries} (${PATH_NAME[path]}): ${why}`);
+  if (path === 'normal' && tries > 1) normalUntil = 0;
   endSpeech(id);
   if (tries < MAX_TRIES) {
     retry = { text, tries: tries + 1, at: Date.now() + RETRY_MS * tries };
   } else {
     if (!toldNoVoice) {
-      const voices = esVoices.length ? `Voces en español del teléfono: ${esVoices.join(', ')}` : 'No encontré voces en español descargadas';
-      logError('warn', 'La voz del DJ no respondió', [`Frase: ${text.slice(0, 120)}`, ...failNotes, voices].join('\n'));
       toldNoVoice = true;
+      const notes = failNotes;
+      voiceReport().then((voice) =>
+        logError('warn', 'La voz del DJ no respondió', [`Frase: ${text.slice(0, 120)}`, ...notes, voice].join('\n')),
+      );
       showToast(
-        localVoice
+        NATIVE_OFFLINE
           ? 'La voz del DJ no respondió. Si se repite, comparte el registro de errores (en Ajustes)'
-          : 'La voz del DJ no respondió. Conéctate a internet un momento para que tu teléfono la descargue',
+          : 'La voz del DJ no respondió: instala el APK nuevo de Ritmiax para arreglarla',
         'error',
       );
     }
@@ -347,82 +400,11 @@ function speechFailed(id: string, why = 'error del motor de voz') {
   }
 }
 
-/* ───────── Voz sin conexión ─────────
- * La voz normal (módulo propio) le pide a Google "español latino" y Google puede usar su voz
- * por internet: con mala señal se queda esperando y falla. Si eso pasa, se habla con una voz
- * ya descargada en el teléfono, elegida por nombre (las de Google terminan en "-local").
- */
-
-let localVoice: { id: string; lang: string } | null = null;
-let esVoices: string[] = [];
-let voiceSearchAt = 0;
-let localUntil = 0;
-let toldLocal = false;
-let failNotes: string[] = [];
-/** Cuánto se sigue con la voz descargada después de que la normal falló. */
-const LOCAL_MS = 15 * 60_000;
-
-function regionRank(lang: string) {
-  const l = lang.toLowerCase();
-  return l.startsWith('es-us') ? 0 : l.startsWith('es-mx') ? 1 : l.startsWith('es-es') ? 4 : l.startsWith('es-') ? 2 : 3;
-}
-
-let voiceSearchNote = '';
-
-/**
- * Busca una voz en español ya descargada (las de Google terminan en "-local").
- * `force` vuelve a mirar aunque haya mirado hace poco: justo después de arrancar,
- * Android a veces todavía no entrega la lista de voces.
- */
-async function findLocalVoice(force = false): Promise<{ id: string; lang: string } | null> {
-  if (localVoice || !HAS_EXPO_VOICE || Platform.OS === 'web') return localVoice;
-  if (!force && Date.now() - voiceSearchAt < 60_000) return null;
-  voiceSearchAt = Date.now();
-  try {
-    const Speech = await import('expo-speech');
-    const all = (await Speech.getAvailableVoicesAsync()) ?? [];
-    const es = all.filter((v) => v && /^es/i.test(v.language ?? '') && v.identifier && !/network/i.test(v.identifier));
-    esVoices = es.map((v) => v.identifier).slice(0, 12);
-    const score = (v: { identifier: string; language: string }) => (/local/i.test(v.identifier) ? 0 : 10) + regionRank(v.language);
-    const best = es.sort((a, b) => score(a) - score(b))[0];
-    if (best) localVoice = { id: best.identifier, lang: best.language };
-    else voiceSearchNote = all.length ? `el teléfono tiene ${all.length} voces, ninguna en español descargada` : 'Android no entregó la lista de voces';
-  } catch (e) {
-    voiceSearchNote = `no se pudo leer la lista de voces (${errText(e)})`;
-  }
-  return localVoice;
-}
-
-function errText(e: unknown) {
-  return String((e as Error)?.message ?? e).split('\n')[0].slice(0, 120);
-}
-
-/** Habla con la voz descargada. Devuelve false si no hay ninguna para usar. */
-async function speakLocal(id: string, clean: string): Promise<boolean> {
-  const Speech = await import('expo-speech');
-  const v = await findLocalVoice(true);
-  if (!v) return false;
-  await Speech.stop();
-  if (utter?.id !== id) return true;
-  // Solo valores definidos: un campo vacío hace fallar a expo-speech en Android
-  Speech.speak(clean, {
-    language: v.lang.split('-')[0] || 'es',
-    voice: v.id,
-    rate: 1.02,
-    pitch: 1.05,
-    onStart: () => speechStarted(id),
-    onDone: () => endSpeech(id),
-    onStopped: () => endSpeech(id),
-    onError: () => speechFailed(id, 'la voz sin conexión dio error'),
-  });
-  return true;
-}
-
 if (NATIVE_VOICE) {
   try {
     SonoraEq!.addListener!('onSpeech', (e) => {
       if (e.state === 'start') speechStarted(e.id);
-      else if (e.state === 'error') speechFailed(e.id, 'la voz normal dio error (¿sin internet?)');
+      else if (e.state === 'error') speechFailed(e.id, e.code ? `${TTS_ERRORS[e.code] ?? 'error'} (código ${e.code})` : 'la voz dio error');
       else endSpeech(e.id);
     });
   } catch {}
@@ -447,34 +429,22 @@ async function speak(text: string, tries = 1) {
   if (!HAS_VOICE || !useDj.getState().voice) return;
   const clean = forVoice(text);
   if (!clean) return;
+  if (tries === 1) failNotes = [];
   const id = `dj${++utterSeq}`;
-  // Intento 1: voz normal. Intento 2: la descargada. Intento 3: la normal otra vez (por si la otra no arranca).
-  // Si hace poco la normal falló y la descargada funcionó, se usa la descargada directamente.
-  const local = HAS_EXPO_VOICE && Platform.OS !== 'web' && (!NATIVE_VOICE || tries === 2 || Date.now() < localUntil);
-  utter = { id, text: clean, tries, started: false, path: local ? 'local' : 'native' };
+  const path = pathFor(tries);
+  utter = { id, text: clean, tries, started: false, path };
   lastVoiceAt = Date.now();
   speakingUntil = lastVoiceAt + START_MS;
   useDj.setState({ speaking: true });
   setDuck(DUCK); // baja la música mientras habla, como en la radio
   refreshVolume();
   try {
-    if (!local && NATIVE_VOICE) {
-      const ok = await SonoraEq!.speak!(id, clean, 1.02, 1.05);
+    if (path !== 'expo') {
+      const ok =
+        path === 'offline'
+          ? await SonoraEq!.speakWith!(id, clean, 1.02, 1.05, true)
+          : await SonoraEq!.speak!(id, clean, 1.02, 1.05);
       if (!ok) speechFailed(id, 'el motor de voz no se pudo abrir');
-      return;
-    }
-    if (Platform.OS !== 'web') {
-      if (await speakLocal(id, clean)) return;
-      // No hay voz descargada a mano: se prueba otra vez con la normal
-      failNotes.push(`Intento ${tries}: no encontró la voz sin conexión (${voiceSearchNote || 'sin datos'})`);
-      if (utter?.id !== id) return;
-      utter.path = 'native';
-      if (NATIVE_VOICE) {
-        const ok = await SonoraEq!.speak!(id, clean, 1.02, 1.05);
-        if (!ok) speechFailed(id, 'el motor de voz no se pudo abrir');
-      } else {
-        speechFailed(id, 'no hay voz para hablar');
-      }
       return;
     }
     const Speech = await import('expo-speech');
@@ -489,8 +459,8 @@ async function speak(text: string, tries = 1) {
       onStopped: () => endSpeech(id),
       onError: () => speechFailed(id),
     });
-  } catch {
-    speechFailed(id, 'falló al pedir la frase');
+  } catch (e) {
+    speechFailed(id, `falló al pedir la frase (${errText(e)})`);
   }
 }
 
@@ -500,7 +470,7 @@ async function hush() {
   if (HAS_VOICE) {
     try {
       if (NATIVE_VOICE) await SonoraEq!.stopSpeaking?.();
-      if (HAS_EXPO_VOICE) await (await import('expo-speech')).stop();
+      if (EXPO_VOICE) await (await import('expo-speech')).stop();
     } catch {}
   }
   endSpeech();
@@ -538,7 +508,6 @@ export function startDj(vibe: DjVibe = useDj.getState().vibe, firstId?: string) 
   const tracks = asked ? [asked, ...set.tracks] : set.tracks;
   const reasons = set.reasons;
   requests.clear();
-  findLocalVoice(); // se busca de antemano, por si hace falta
   useDj.setState({ active: true, vibe, reasons });
   setMixPlan(planFor);
   skipNextLine = true; // la primera canción la presenta el saludo
